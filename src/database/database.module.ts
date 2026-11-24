@@ -64,6 +64,7 @@ import { ShareProjectDocument } from './models/share-project/share-project-docum
 import { ShareProjectSubmission } from './models/share-project/share-project-submission.model';
 import { ShareProjectReview } from './models/share-project/share-project-review.model';
 import { ShareProjectStatusHistory } from './models/share-project/share-project-status-history.model';
+import { ShareProjectCompare } from './models/share-project/share-project-compare.model';
 import { CsCustomerProfile } from './models/customer-service/cs_customer_profile.model';
 import { CsBookingHandover } from './models/customer-service/cs_booking_handover.model';
 import { CsChangeRequest } from './models/customer-service/cs_change_request.model';
@@ -187,6 +188,7 @@ import { CrWaiverRequest } from './models/credit-realization/cr_waiver_request.m
       ShareProjectSubmission,
       ShareProjectReview,
       ShareProjectStatusHistory,
+      ShareProjectCompare,
       CsCustomerProfile,
       CsBookingHandover,
       CsChangeRequest,
@@ -218,7 +220,8 @@ import { CrWaiverRequest } from './models/credit-realization/cr_waiver_request.m
       CsCommunicationLog,
       CsSiteVisitAppointment,
       CsCustomerFeedback,
-      ShareProjectStatusHistory, 
+      ShareProjectStatusHistory,
+      ShareProjectCompare, 
       BookingAgreement,
       BookingCancellation,
       BookingCommission,

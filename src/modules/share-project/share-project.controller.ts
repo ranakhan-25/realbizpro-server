@@ -618,4 +618,39 @@ export class ShareProjectController {
   ) {
     return this.service.restoreInvestment(uuid);
   }
+
+  // ==================== SHARE PROJECT COMPARE ====================
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Get('compare')
+  getCompareList(@Req() req: any) {
+    return this.service.getUserCompareList(req.user.id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Post('compare/toggle')
+  toggleCompare(
+    @Req() req: any,
+    @Body('projectUuid') projectUuid: string,
+  ) {
+    return this.service.toggleProjectCompare(req.user.id, projectUuid);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Delete('compare/:uuid')
+  removeCompare(
+    @Req() req: any,
+    @Param('uuid') uuid: string,
+  ) {
+    return this.service.removeProjectCompare(req.user.id, uuid);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Delete('compare')
+  clearCompare(@Req() req: any) {
+    return this.service.clearUserCompare(req.user.id);
+  }
 }

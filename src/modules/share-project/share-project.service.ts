@@ -11,6 +11,7 @@ import { ShareProjectSubmission } from '../../database/models/share-project/shar
 import { ShareProjectReview, ShareProjectReviewDecision } from '../../database/models/share-project/share-project-review.model';
 import { ShareProjectStatusHistory } from '../../database/models/share-project/share-project-status-history.model';
 import { ShareProjectInvestment, ShareProjectInvestmentStatus } from '../../database/models/share-project/share-project-investment.model';
+import { ShareProjectCompare } from '../../database/models/share-project/share-project-compare.model';
 import {
   CreateShareProjectCategoryDto,
   CreateShareProjectDto,
@@ -36,6 +37,7 @@ export class ShareProjectService {
     @InjectModel(ShareProjectReview) private readonly reviewModel: typeof ShareProjectReview,
     @InjectModel(ShareProjectStatusHistory) private readonly historyModel: typeof ShareProjectStatusHistory,
     @InjectModel(ShareProjectInvestment) private readonly investmentModel: typeof ShareProjectInvestment,
+    @InjectModel(ShareProjectCompare) private readonly compareModel: typeof ShareProjectCompare,
     private readonly sequelize: Sequelize,
     private readonly emailService: EmailService,
   ) {}
@@ -1436,5 +1438,94 @@ export class ShareProjectService {
       divisions: BANGLADESH_DIVISIONS,
       districts: filteredDistricts,
     };
+  }
+
+  async getUserCompareList(userId: number) {
+    const compares = await this.compareModel.findAll({
+      where: { userId },
+      order: [['createdAt', 'DESC']],
+      limit: 4,
+    });
+    if (!compares.length) {
+      return [];
+    }
+    const projectUuids = compares.map((c) => c.projectId);
+    const projects = await this.projectModel.findAll({
+      where: { uuid: projectUuids },
+    });
+    const categoryIds = [...new Set(projects.map((p) => p.categoryId).filter(Boolean))];
+    const categories = await this.categoryModel.findAll({ where: { id: categoryIds } });
+    const categoryById = new Map(categories.map((c) => [c.id, c.toJSON()]));
+
+    const images = await this.imageModel.findAll({
+      where: { projectId: projectUuids },
+      order: [['sortOrder', 'ASC']],
+    });
+    const imagesByProject = new Map<string, any[]>();
+    for (const img of images) {
+      const list = imagesByProject.get(img.projectId) || [];
+      list.push(img.toJSON());
+      imagesByProject.set(img.projectId, list);
+    }
+
+    // Preserve order of compare selection
+    const projectMap = new Map(projects.map((p) => [p.uuid, p]));
+    const result = [];
+    for (const uuid of projectUuids) {
+      const p = projectMap.get(uuid);
+      if (p) {
+        const item = p.toJSON() as any;
+        item.category = categoryById.get(p.categoryId) || null;
+        item.images = imagesByProject.get(p.uuid) || [];
+        result.push(item);
+      }
+    }
+    return result;
+  }
+
+  async toggleProjectCompare(userId: number, projectUuid: string) {
+    if (!projectUuid) throw new BadRequestException('Project UUID is required');
+    const existing = await this.compareModel.findOne({
+      where: { userId, projectId: projectUuid },
+    });
+
+    if (existing) {
+      await existing.destroy({ force: true });
+      const list = await this.getUserCompareList(userId);
+      return { action: 'removed', projectUuid, list };
+    }
+
+    const currentCount = await this.compareModel.count({ where: { userId } });
+    if (currentCount >= 4) {
+      throw new BadRequestException('একসাথে সর্বোচ্চ ৪টি প্রজেক্ট তুলনা করা যাবে। (Maximum 4 projects allowed in comparison)');
+    }
+
+    const project = await this.projectModel.findOne({ where: { uuid: projectUuid } });
+    if (!project) throw new NotFoundException('Project not found');
+
+    await this.compareModel.create({
+      userId,
+      projectId: projectUuid,
+    });
+
+    const list = await this.getUserCompareList(userId);
+    return { action: 'added', projectUuid, list };
+  }
+
+  async removeProjectCompare(userId: number, projectUuid: string) {
+    await this.compareModel.destroy({
+      where: { userId, projectId: projectUuid },
+      force: true,
+    });
+    const list = await this.getUserCompareList(userId);
+    return { action: 'removed', projectUuid, list };
+  }
+
+  async clearUserCompare(userId: number) {
+    await this.compareModel.destroy({
+      where: { userId },
+      force: true,
+    });
+    return { action: 'cleared', list: [] };
   }
 }

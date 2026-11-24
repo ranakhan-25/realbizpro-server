@@ -14,6 +14,7 @@ import { ShareProjectSubmission } from '../../database/models/share-project/shar
 import { ShareProjectReview } from '../../database/models/share-project/share-project-review.model';
 import { ShareProjectStatusHistory } from '../../database/models/share-project/share-project-status-history.model';
 import { ShareProjectInvestment } from '../../database/models/share-project/share-project-investment.model';
+import { ShareProjectCompare } from '../../database/models/share-project/share-project-compare.model';
 import { SysUser } from '../../database/models/system/sys_user.model';
 import { ShareProjectController } from './share-project.controller';
 import { ShareProjectService } from './share-project.service';
@@ -33,6 +34,7 @@ import { ShareProjectService } from './share-project.service';
       ShareProjectReview,
       ShareProjectStatusHistory,
       ShareProjectInvestment,
+      ShareProjectCompare,
       SysUser,
     ]),
   ],

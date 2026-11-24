@@ -15,6 +15,7 @@ const SKIP_TENANT_SCOPE_MODELS = new Set([
   'ShareProjectSubmission',
   'ShareProjectReview',
   'ShareProjectStatusHistory',
+  'ShareProjectCompare',
   'ShareProjectInvestment',
   'SysUser',
   'SysOrganization',
