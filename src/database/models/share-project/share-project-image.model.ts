@@ -14,7 +14,7 @@ export class ShareProjectImage extends BaseModel<ShareProjectImageAttributes, Sh
 
   @Column({ type: DataType.TEXT, allowNull: false })
   declare url: string;
-  @Column({ type: DataType.STRING(255), allowNull: true })
+  @Column({ type: DataType.TEXT, allowNull: true })
   declare altText?: string;
   @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 0 })
   declare sortOrder: number;

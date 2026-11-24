@@ -67,6 +67,12 @@ export class ShareUser extends BaseModel<ShareUserAttributes, ShareUserCreationA
   @Column({ type: DataType.TEXT, allowNull: true, field: 'refresh_token_hash' })
   declare refreshTokenHash?: string;
 
+  @Column({ type: DataType.JSONB, allowNull: true, defaultValue: {} })
+  declare profile?: Record<string, any>;
+
+  @Column({ type: DataType.STRING(50), allowNull: true, defaultValue: 'seller', field: 'user_type' })
+  declare userType?: string;
+
   @Column({ type: DataType.DATE, allowNull: true, field: 'last_login_at' })
   declare lastLoginAt?: Date;
 }

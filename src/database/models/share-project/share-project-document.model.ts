@@ -12,10 +12,10 @@ export class ShareProjectDocument extends BaseModel<ShareProjectDocumentAttribut
   @BelongsTo(() => ShareProject, { foreignKey: 'projectId', targetKey: 'uuid' })
   declare project?: ShareProject;
 
-  @Column({ type: DataType.STRING(255), allowNull: false })
+  @Column({ type: DataType.TEXT, allowNull: false })
   declare title: string;
-  @Column({ type: DataType.STRING(255), allowNull: false })
+  @Column({ type: DataType.TEXT, allowNull: false })
   declare url: string;
-  @Column({ type: DataType.STRING(50), allowNull: true })
+  @Column({ type: DataType.STRING(255), allowNull: true })
   declare fileType?: string;
 }

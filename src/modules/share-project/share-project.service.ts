@@ -126,15 +126,45 @@ export class ShareProjectService {
     const transaction = await this.sequelize.transaction();
     let project: ShareProject;
     try {
+      const entityMetaParts: string[] = [];
+      if (dto.userType) entityMetaParts.push(`Entity Type: ${dto.userType.toUpperCase()}`);
+      if (dto.designation) entityMetaParts.push(`Designation: ${dto.designation}`);
+      if (dto.nidNumber) entityMetaParts.push(`NID / Passport: ${dto.nidNumber}`);
+      if (dto.profession) entityMetaParts.push(`Profession: ${dto.profession}`);
+      if (dto.tradeLicenseNo) entityMetaParts.push(`Trade License / Reg No: ${dto.tradeLicenseNo}`);
+      if (dto.tinBinNo) entityMetaParts.push(`TIN / BIN: ${dto.tinBinNo}`);
+      if (dto.businessType) entityMetaParts.push(`Business Type: ${dto.businessType}`);
+      if (dto.memberCount) entityMetaParts.push(`Community Members: ${dto.memberCount}`);
+      if (dto.communityRegNo) entityMetaParts.push(`Association Reg No: ${dto.communityRegNo}`);
+      if (dto.websiteUrl) entityMetaParts.push(`Website: ${dto.websiteUrl}`);
+      if (dto.officeAddress) entityMetaParts.push(`Office / Address: ${dto.officeAddress}`);
+
+      const fullDescription = entityMetaParts.length > 0
+        ? `${dto.description}\n\n---\n📋 **[Entity & Creator Profile]**\n${entityMetaParts.join('\n')}`
+        : dto.description;
+
       project = await this.projectModel.create({
         code: (dto as any).code || this.generateCode('SP', dto.name),
         creatorName: (dto as any).creatorName || user?.name || null,
         creatorEmail: ((dto as any).creatorEmail || email || '').trim().toLowerCase() || null,
         creatorPhone: (dto as any).creatorPhone || user?.phone || null,
+        companyName: dto.companyName || (dto.userType === 'community' ? 'Community Cooperative' : null),
+        userType: dto.userType || null,
+        nidNumber: dto.nidNumber || null,
+        profession: dto.profession || null,
+        designation: dto.designation || null,
+        memberCount: dto.memberCount || null,
+        communityRegNo: dto.communityRegNo || null,
+        communityPurpose: dto.communityPurpose || null,
+        businessType: dto.businessType || null,
+        tradeLicenseNo: dto.tradeLicenseNo || null,
+        tinBinNo: dto.tinBinNo || null,
+        websiteUrl: dto.websiteUrl || null,
+        officeAddress: dto.officeAddress || null,
         ownerId,
         categoryId: dto.categoryId,
         name: dto.name,
-        description: dto.description,
+        description: fullDescription,
         location: dto.location,
         thumbnailUrl: dto.thumbnailUrl || dto.images?.[0]?.url || null,
         totalInvestmentAmount: dto.totalInvestmentAmount,
@@ -933,28 +963,57 @@ export class ShareProjectService {
     const transaction = await this.sequelize.transaction();
     let project: ShareProject;
     try {
-    project = await this.projectModel.create({
-      ownerId: owner.id,
-      categoryId: dto.categoryId,
-      name: dto.name,
-      description: dto.description,
-      location: dto.location,
-      totalInvestmentAmount: dto.totalInvestmentAmount.toString(),
-      totalShares: dto.totalShares,
-      pricePerShare: dto.pricePerShare.toString(),
-      minimumInvestment: dto.minimumInvestment.toString(),
-      expectedAnnualReturn: dto.expectedAnnualReturn?.toString(),
-      startDate: dto.startDate,
-      endDate: dto.endDate,
-      thumbnailUrl: dto.thumbnailUrl || dto.images?.[0]?.url || null,
-      status: ShareProjectStatus.PENDING,
-      submittedAt: new Date(),
-      code: this.generateCode('SP', dto.name),
-      creatorName: dto.creatorName,
-      creatorEmail: dto.creatorEmail,
-      creatorPhone: dto.creatorPhone,
-      companyName: dto.companyName,
-    } as any, { transaction });
+      const entityMetaParts: string[] = [];
+      if (dto.userType) entityMetaParts.push(`Entity Type: ${dto.userType.toUpperCase()}`);
+      if (dto.designation) entityMetaParts.push(`Designation: ${dto.designation}`);
+      if (dto.nidNumber) entityMetaParts.push(`NID / Passport: ${dto.nidNumber}`);
+      if (dto.profession) entityMetaParts.push(`Profession: ${dto.profession}`);
+      if (dto.tradeLicenseNo) entityMetaParts.push(`Trade License / Reg No: ${dto.tradeLicenseNo}`);
+      if (dto.tinBinNo) entityMetaParts.push(`TIN / BIN: ${dto.tinBinNo}`);
+      if (dto.businessType) entityMetaParts.push(`Business Type: ${dto.businessType}`);
+      if (dto.memberCount) entityMetaParts.push(`Community Members: ${dto.memberCount}`);
+      if (dto.communityRegNo) entityMetaParts.push(`Association Reg No: ${dto.communityRegNo}`);
+      if (dto.websiteUrl) entityMetaParts.push(`Website: ${dto.websiteUrl}`);
+      if (dto.officeAddress) entityMetaParts.push(`Office / Address: ${dto.officeAddress}`);
+
+      const fullDescription = entityMetaParts.length > 0
+        ? `${dto.description}\n\n---\n📋 **[Entity & Creator Profile]**\n${entityMetaParts.join('\n')}`
+        : dto.description;
+
+      project = await this.projectModel.create({
+        ownerId: owner.id,
+        categoryId: dto.categoryId,
+        name: dto.name,
+        description: fullDescription,
+        location: dto.location,
+        totalInvestmentAmount: dto.totalInvestmentAmount.toString(),
+        totalShares: dto.totalShares,
+        pricePerShare: dto.pricePerShare.toString(),
+        minimumInvestment: dto.minimumInvestment.toString(),
+        expectedAnnualReturn: dto.expectedAnnualReturn?.toString(),
+        startDate: dto.startDate,
+        endDate: dto.endDate,
+        thumbnailUrl: dto.thumbnailUrl || dto.images?.[0]?.url || null,
+        status: ShareProjectStatus.PENDING,
+        submittedAt: new Date(),
+        code: this.generateCode('SP', dto.name),
+        creatorName: dto.creatorName,
+        creatorEmail: dto.creatorEmail,
+        creatorPhone: dto.creatorPhone,
+        companyName: dto.companyName || (dto.userType === 'community' ? 'Community Cooperative' : undefined),
+        userType: dto.userType || null,
+        nidNumber: dto.nidNumber || null,
+        profession: dto.profession || null,
+        designation: dto.designation || null,
+        memberCount: dto.memberCount || null,
+        communityRegNo: dto.communityRegNo || null,
+        communityPurpose: dto.communityPurpose || null,
+        businessType: dto.businessType || null,
+        tradeLicenseNo: dto.tradeLicenseNo || null,
+        tinBinNo: dto.tinBinNo || null,
+        websiteUrl: dto.websiteUrl || null,
+        officeAddress: dto.officeAddress || null,
+      } as any, { transaction });
     await this.syncAssets(project.uuid, dto, transaction);
     await transaction.commit();
     } catch (error) {
@@ -972,7 +1031,7 @@ export class ShareProjectService {
             </div>
             <p style="color: #334155; font-size: 15px;">Hello <strong>${dto.creatorName}</strong>,</p>
             <p style="color: #334155; font-size: 14px; line-height: 1.6;">
-              Your project <strong>${project.name}</strong> has been successfully submitted and is currently pending review by Super Admin.
+              Your project <strong>${project.name}</strong> has been successfully submitted and is currently pending review by Admin.
             </p>
             <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 16px; border-radius: 8px; margin: 20px 0;">
               <p style="margin: 0 0 6px 0; font-size: 14px; color: #64748b;">Project Code: <strong style="color: #0f172a;">${(project as any).code}</strong></p>
@@ -1045,7 +1104,7 @@ export class ShareProjectService {
             </div>
             <p style="color: #334155; font-size: 15px;">Dear <strong>${dto.name}</strong>,</p>
             <p style="color: #334155; font-size: 14px; line-height: 1.6;">
-              Thank you for submitting your investment request for <strong>${project.name}</strong>. Your request has been received and is currently pending review by Super Admin.
+              Thank you for submitting your investment request for <strong>${project.name}</strong>. Your request has been received and is currently pending review by Admin.
             </p>
             <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 18px; border-radius: 8px; margin: 20px 0;">
               <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
@@ -1154,7 +1213,7 @@ export class ShareProjectService {
               </div>
               <p style="color: #334155; font-size: 15px;">Dear <strong>${investment.investorName || 'Investor'}</strong>,</p>
               <p style="color: #334155; font-size: 14px; line-height: 1.6;">
-                Your investment request for <strong>${projectName}</strong> has been officially <strong>${approved ? 'APPROVED & CONFIRMED' : 'REJECTED'}</strong> by Super Admin.
+                Your investment request for <strong>${projectName}</strong> has been officially <strong>${approved ? 'APPROVED & CONFIRMED' : 'REJECTED'}</strong> by Admin.
               </p>
               <div style="background: #f8fafc; border-left: 4px solid ${statusColor}; padding: 18px; border-radius: 8px; margin: 20px 0;">
                 <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
@@ -1211,7 +1270,7 @@ export class ShareProjectService {
             html: `
               <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
                 <h3 style="color: #059669; margin-top: 0;">Investment Confirmed!</h3>
-                <p style="color: #334155; font-size: 14px;">An investment of <strong>${investment.quantity} shares</strong> (Total: ৳${Number(investment.totalAmount).toLocaleString()}) for your project <strong>${projectName}</strong> has been approved by Super Admin.</p>
+                <p style="color: #334155; font-size: 14px;">An investment of <strong>${investment.quantity} shares</strong> (Total: ৳${Number(investment.totalAmount).toLocaleString()}) for your project <strong>${projectName}</strong> has been approved by Admin.</p>
                 <p style="color: #64748b; font-size: 13px;">Investment Code: <strong>${investment.code || ''}</strong></p>
               </div>
             `,

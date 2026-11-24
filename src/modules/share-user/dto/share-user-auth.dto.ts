@@ -6,11 +6,20 @@ export class RegisterShareUserDto {
   @ApiProperty() @IsEmail() email: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() phone?: string;
   @ApiProperty({ minLength: 8 }) @IsString() @MinLength(8) password: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() userType?: string;
+  @ApiProperty({ required: false }) @IsOptional() profile?: Record<string, any>;
 }
 
 export class LoginShareUserDto {
-  @ApiProperty() @IsEmail() email: string;
-  @ApiProperty() @IsString() @MinLength(8) password: string;
+  @ApiProperty({ description: 'Email, username, or phone' })
+  @IsString()
+  @IsNotEmpty()
+  email: string;
+
+  @ApiProperty({ minLength: 8 })
+  @IsString()
+  @MinLength(8)
+  password: string;
 }
 
 export class ForgotShareUserPasswordDto {

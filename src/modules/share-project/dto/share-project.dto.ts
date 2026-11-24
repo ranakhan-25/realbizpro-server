@@ -29,6 +29,18 @@ export class CreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() creatorEmail?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() creatorPhone?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() companyName?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() userType?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() nidNumber?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() profession?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() designation?: string;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() memberCount?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() communityRegNo?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() communityPurpose?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() businessType?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() tradeLicenseNo?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() tinBinNo?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() websiteUrl?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() officeAddress?: string;
 }
 
 export class PublicCreateShareProjectDto {
@@ -51,6 +63,18 @@ export class PublicCreateShareProjectDto {
   @ApiProperty() @IsString() @IsNotEmpty() creatorPhone: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() creatorPassword?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() companyName?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() userType?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() nidNumber?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() profession?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() designation?: string;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() memberCount?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() communityRegNo?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() communityPurpose?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() businessType?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() tradeLicenseNo?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() tinBinNo?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() websiteUrl?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() officeAddress?: string;
 }
 
 export class PublicInvestmentRequestDto {
