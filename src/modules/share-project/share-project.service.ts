@@ -43,6 +43,14 @@ export class ShareProjectService {
   ) {}
 
   private publicProjectCache = new Map<string, { data: any; expiry: number }>();
+  private publicListCache = new Map<string, { data: any; expiry: number }>();
+  private categoryListCache = new Map<string, { data: any; expiry: number }>();
+
+  public clearPublicCache() {
+    this.publicProjectCache.clear();
+    this.publicListCache.clear();
+    this.categoryListCache.clear();
+  }
 
   private generateCode(prefix: string, name: string) {
     const letters = name.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 2).padEnd(2, 'X');
@@ -183,6 +191,7 @@ export class ShareProjectService {
       await this.syncAssets(project.uuid, dto, transaction);
       await this.historyModel.create({ projectId: project.uuid, fromStatus: ShareProjectStatus.DRAFT, toStatus: ShareProjectStatus.DRAFT, changedBy: ownerId, note: 'Draft created' }, { transaction });
       await transaction.commit();
+      this.clearPublicCache();
       return project.reload();
     } catch (error) {
       await transaction.rollback();
@@ -215,6 +224,7 @@ export class ShareProjectService {
       } as any, { transaction });
       await this.syncAssets(uuid, dto, transaction);
       await this.historyModel.create({ projectId: uuid, fromStatus, toStatus: project.status, changedBy: ownerId, note: 'Project details updated' }, { transaction });
+      this.clearPublicCache();
       return project.reload({ transaction });
     });
   }
@@ -231,22 +241,37 @@ export class ShareProjectService {
 
   async userDashboard(ownerId: number) {
     const { email } = await this.getShareUserIdentity(ownerId);
-    const projects = await this.projectModel.findAll({
-      where: this.ownerProjectWhere(ownerId, email),
-      attributes: [
-        'uuid',
-        'name',
-        'status',
-        'totalInvestmentAmount',
-        'totalShares',
-        'pricePerShare',
-        'startDate',
-        'endDate',
-        'createdAt',
-        'updatedAt',
-      ],
-      order: [['updatedAt', 'DESC']],
-    });
+    const personalWhere: any = email
+      ? {
+          [Op.or]: [
+            { investorId: ownerId },
+            Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('investor_email')), email),
+          ],
+        }
+      : { investorId: ownerId };
+
+    const [projects, personalInvestments] = await Promise.all([
+      this.projectModel.findAll({
+        where: this.ownerProjectWhere(ownerId, email),
+        attributes: [
+          'uuid',
+          'name',
+          'status',
+          'totalInvestmentAmount',
+          'totalShares',
+          'pricePerShare',
+          'startDate',
+          'endDate',
+          'createdAt',
+          'updatedAt',
+        ],
+        order: [['updatedAt', 'DESC']],
+      }),
+      this.investmentModel.findAll({
+        where: personalWhere,
+        order: [['createdAt', 'DESC']],
+      }),
+    ]);
 
     const counts: Record<string, number> = {
       draft: 0,
@@ -277,19 +302,6 @@ export class ShareProjectService {
           order: [['createdAt', 'DESC']],
         })
       : [];
-
-    const personalWhere: any = email
-      ? {
-          [Op.or]: [
-            { investorId: ownerId },
-            Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('investor_email')), email),
-          ],
-        }
-      : { investorId: ownerId };
-    const personalInvestments = await this.investmentModel.findAll({
-      where: personalWhere,
-      order: [['createdAt', 'DESC']],
-    });
 
     // Lookup names for all referenced projects & investors cleanly without fragile includes
     const allInvestmentsMap = new Map<string, ShareProjectInvestment>();
@@ -820,6 +832,7 @@ export class ShareProjectService {
         changedBy: ownerId,
         note: 'Seller submitted publish request',
       }, { transaction });
+      this.clearPublicCache();
       return project.reload({ transaction });
     });
   }
@@ -839,6 +852,7 @@ export class ShareProjectService {
         changedBy: ownerId,
         note: 'Seller unpublished the project for editing',
       }, { transaction });
+      this.clearPublicCache();
       return project.reload({ transaction });
     });
   }
@@ -864,6 +878,7 @@ export class ShareProjectService {
       changedBy: ownerId,
       note: 'Project deleted by seller',
     });
+    this.clearPublicCache();
     return { success: true, message: 'প্রজেক্টটি সফলভাবে মুছে ফেলা হয়েছে।' };
   }
 
@@ -954,6 +969,7 @@ export class ShareProjectService {
         await project.update({ status: ShareProjectStatus.UNPUBLISHED }, { transaction });
       }
       await this.historyModel.create({ projectId: uuid, fromStatus, toStatus: nextStatus, changedBy: reviewerId, note: reason || undefined }, { transaction });
+      this.clearPublicCache();
       return project.reload({ transaction });
     });
 
@@ -1374,6 +1390,13 @@ export class ShareProjectService {
   }
 
   async publicList(page = 1, limit = 10) {
+    const cacheKey = `${page}_${limit}`;
+    const now = Date.now();
+    const cached = this.publicListCache.get(cacheKey);
+    if (cached && cached.expiry > now) {
+      return cached.data;
+    }
+
     const { rows, count } = await this.projectModel.findAndCountAll({ where: { status: ShareProjectStatus.PUBLISHED }, limit, offset: (page - 1) * limit, order: [['publishedAt', 'DESC']], include: this.projectIncludes() });
     const categoryIds = [...new Set(rows.map((row) => row.categoryId))];
     const categories = await this.categoryModel.findAll({ where: { id: categoryIds } });
@@ -1383,7 +1406,9 @@ export class ShareProjectService {
       item.category = categoryById.get(row.categoryId) || null;
       return item;
     });
-    return { data, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
+    const result = { data, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
+    this.publicListCache.set(cacheKey, { data: result, expiry: now + 30_000 });
+    return result;
   }
 
   async publicOne(uuid: string) {
@@ -1481,20 +1506,34 @@ export class ShareProjectService {
   }
 
   async categoryList(activeOnly = false) {
+    const cacheKey = activeOnly ? 'active' : 'all';
+    const now = Date.now();
+    const cached = this.categoryListCache.get(cacheKey);
+    if (cached && cached.expiry > now) {
+      return cached.data;
+    }
+
     const where: any = activeOnly ? { isActive: true } : {};
-    return this.categoryModel.findAll({ where, order: [['name', 'ASC']] });
+    const categories = await this.categoryModel.findAll({ where, order: [['name', 'ASC']] });
+    this.categoryListCache.set(cacheKey, { data: categories, expiry: now + 60_000 });
+    return categories;
   }
-  async createCategory(dto: CreateShareProjectCategoryDto) { return this.categoryModel.create(dto as any); }
+  async createCategory(dto: CreateShareProjectCategoryDto) {
+    this.clearPublicCache();
+    return this.categoryModel.create(dto as any);
+  }
   async updateCategory(uuid: string, dto: UpdateShareProjectCategoryDto) {
     const category = await this.categoryModel.findOne({ where: { uuid } });
     if (!category) throw new NotFoundException('Share Project category not found');
     await category.update(dto);
+    this.clearPublicCache();
     return category;
   }
   async deleteCategory(uuid: string) {
     const category = await this.categoryModel.findOne({ where: { uuid } });
     if (!category) throw new NotFoundException('Share Project category not found');
     await category.destroy();
+    this.clearPublicCache();
     return { message: 'Category deleted successfully' };
   }
 
