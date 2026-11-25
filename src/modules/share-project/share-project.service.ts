@@ -193,7 +193,9 @@ export class ShareProjectService {
   async update(ownerId: number, uuid: string, dto: UpdateShareProjectDto) {
     await this.ensureCategory(dto.categoryId);
     const project = await this.ownProject(uuid, ownerId);
-    if (![ShareProjectStatus.DRAFT, ShareProjectStatus.REJECTED].includes(project.status)) throw new BadRequestException('Only draft or rejected projects can be edited');
+    if (![ShareProjectStatus.DRAFT, ShareProjectStatus.REJECTED, ShareProjectStatus.UNPUBLISHED].includes(project.status)) {
+      throw new BadRequestException('পাবলিশড বা পেন্ডিং প্রজেক্ট সরাসরি এডিট করা যাবে না। শুধুমাত্র ড্রাফট, রিজেক্টেড বা আনপাবলিশড প্রজেক্ট এডিট করা যাবে।');
+    }
     return this.sequelize.transaction(async (transaction) => {
       const fromStatus = project.status;
       await project.update({
@@ -801,6 +803,83 @@ export class ShareProjectService {
     return { submissions, history };
   }
 
+  async requestPublish(ownerId: number, uuid: string) {
+    const project = await this.ownProject(uuid, ownerId);
+    const allowed = [ShareProjectStatus.APPROVED, ShareProjectStatus.UNPUBLISHED].includes(project.status);
+    if (!allowed) {
+      throw new BadRequestException('শুধুমাত্র অনুমোদিত (Approved) বা আনপাবলিশড (Unpublished) প্রজেক্ট পাবলিশের অনুরোধ করা যাবে।');
+    }
+    return this.sequelize.transaction(async (transaction) => {
+      const fromStatus = project.status;
+      await project.update({ status: ShareProjectStatus.PUBLISH_REQUESTED }, { transaction });
+      await this.submissionModel.create({ projectId: uuid, type: 'publish_request', submittedBy: ownerId }, { transaction });
+      await this.historyModel.create({
+        projectId: uuid,
+        fromStatus,
+        toStatus: ShareProjectStatus.PUBLISH_REQUESTED,
+        changedBy: ownerId,
+        note: 'Seller submitted publish request',
+      }, { transaction });
+      return project.reload({ transaction });
+    });
+  }
+
+  async sellerUnpublish(ownerId: number, uuid: string) {
+    const project = await this.ownProject(uuid, ownerId);
+    if (project.status !== ShareProjectStatus.PUBLISHED) {
+      throw new BadRequestException('শুধুমাত্র পাবলিশড প্রজেক্ট আনপাবলিশ করা যাবে।');
+    }
+    return this.sequelize.transaction(async (transaction) => {
+      const fromStatus = project.status;
+      await project.update({ status: ShareProjectStatus.UNPUBLISHED }, { transaction });
+      await this.historyModel.create({
+        projectId: uuid,
+        fromStatus,
+        toStatus: ShareProjectStatus.UNPUBLISHED,
+        changedBy: ownerId,
+        note: 'Seller unpublished the project for editing',
+      }, { transaction });
+      return project.reload({ transaction });
+    });
+  }
+
+  async sellerDelete(ownerId: number, uuid: string) {
+    const project = await this.ownProject(uuid, ownerId);
+    // Rule: "তবে কোন প্রজেক্ট এ কোন Buyer এর ডাটা থাকলে ঔই প্রজেক্ট ডিলেট করা যাবে না।"
+    const buyerInvestmentCount = await this.investmentModel.count({
+      where: { projectId: project.uuid },
+      paranoid: false,
+    });
+    if (buyerInvestmentCount > 0) {
+      throw new BadRequestException('এই প্রজেক্টে বায়ারের ইনভেস্টমেন্ট তথ্য রয়েছে, তাই এটি ডিলেট করা যাবে না।');
+    }
+    if (project.status === ShareProjectStatus.PUBLISHED) {
+      throw new BadRequestException('পাবলিশড প্রজেক্ট সরাসরি ডিলেট করা যাবে না। অনুগ্রহ করে প্রথমে আনপাবলিশ করুন।');
+    }
+    await project.destroy();
+    await this.historyModel.create({
+      projectId: uuid,
+      fromStatus: project.status,
+      toStatus: project.status,
+      changedBy: ownerId,
+      note: 'Project deleted by seller',
+    });
+    return { success: true, message: 'প্রজেক্টটি সফলভাবে মুছে ফেলা হয়েছে।' };
+  }
+
+  async findMineProjectInvestors(ownerId: number, uuid: string) {
+    const project = await this.ownProject(uuid, ownerId);
+    // Only approved/confirmed investments are visible to the seller
+    const investments = await this.investmentModel.findAll({
+      where: {
+        projectId: project.uuid,
+        status: ShareProjectInvestmentStatus.CONFIRMED,
+      },
+      order: [['updatedAt', 'DESC']],
+    });
+    return investments;
+  }
+
   async adminList(status?: ShareProjectStatus, page = 1, limit = 10, search?: string) {
     const where: any = {};
     if (status) where.status = status;
@@ -862,7 +941,13 @@ export class ShareProjectService {
         await this.reviewModel.create({ projectId: uuid, reviewedBy: reviewerId, decision: ShareProjectReviewDecision.APPROVED }, { transaction });
         await project.update({ status: ShareProjectStatus.APPROVED }, { transaction });
       } else if (nextStatus === ShareProjectStatus.PUBLISHED) {
-        if (project.status !== ShareProjectStatus.APPROVED && project.status !== ShareProjectStatus.UNPUBLISHED) throw new BadRequestException('Only approved or unpublished projects can be published');
+        if (
+          project.status !== ShareProjectStatus.APPROVED &&
+          project.status !== ShareProjectStatus.UNPUBLISHED &&
+          project.status !== ShareProjectStatus.PUBLISH_REQUESTED
+        ) {
+          throw new BadRequestException('Only approved, unpublished, or publish-requested projects can be published');
+        }
         await project.update({ status: ShareProjectStatus.PUBLISHED, publishedAt: new Date() }, { transaction });
       } else if (nextStatus === ShareProjectStatus.UNPUBLISHED) {
         if (project.status !== ShareProjectStatus.PUBLISHED) throw new BadRequestException('Only published projects can be unpublished');

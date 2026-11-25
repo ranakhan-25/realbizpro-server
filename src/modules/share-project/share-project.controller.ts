@@ -145,6 +145,58 @@ export class ShareProjectController {
       uuid,
     );
   }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Post('owner/projects/:uuid/publish-request')
+  requestPublish(
+    @Req() req: any,
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+  ) {
+    return this.service.requestPublish(
+      req.user.id,
+      uuid,
+    );
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Post('owner/projects/:uuid/unpublish')
+  sellerUnpublish(
+    @Req() req: any,
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+  ) {
+    return this.service.sellerUnpublish(
+      req.user.id,
+      uuid,
+    );
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Delete('owner/projects/:uuid')
+  sellerDelete(
+    @Req() req: any,
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+  ) {
+    return this.service.sellerDelete(
+      req.user.id,
+      uuid,
+    );
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Get('owner/projects/:uuid/investors')
+  projectInvestors(
+    @Req() req: any,
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+  ) {
+    return this.service.findMineProjectInvestors(
+      req.user.id,
+      uuid,
+    );
+  }
   @ApiBearerAuth()
   @UseGuards(ShareUserAuthGuard)
   @Get('user/dashboard')
@@ -286,6 +338,24 @@ export class ShareProjectController {
       Number(limit),
     );
   }
+  @ApiBearerAuth()
+  @UseGuards(
+    ShareUserAuthGuard,
+    ShareUserRoleGuard,
+  )
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Get('admin/projects/publish-requested')
+  publishRequested(
+    @Query('page') page = 1,
+    @Query('limit') limit = 10,
+  ) {
+    return this.service.adminList(
+      ShareProjectStatus.PUBLISH_REQUESTED,
+      Number(page),
+      Number(limit),
+    );
+  }
+
   @ApiBearerAuth()
   @UseGuards(
     ShareUserAuthGuard,

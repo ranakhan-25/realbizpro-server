@@ -14,6 +14,7 @@ export enum ShareProjectStatus {
   DRAFT = 'draft',
   PENDING = 'pending',
   APPROVED = 'approved',
+  PUBLISH_REQUESTED = 'publish_requested',
   REJECTED = 'rejected',
   PUBLISHED = 'published',
   UNPUBLISHED = 'unpublished',
