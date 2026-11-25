@@ -42,6 +42,8 @@ export class ShareProjectService {
     private readonly emailService: EmailService,
   ) {}
 
+  private publicProjectCache = new Map<string, { data: any; expiry: number }>();
+
   private generateCode(prefix: string, name: string) {
     const letters = name.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 2).padEnd(2, 'X');
     const now = new Date();
@@ -1300,7 +1302,13 @@ export class ShareProjectService {
   }
 
   async publicOne(uuid: string) {
-    const project = await this.projectModel.findOne({ where: { uuid, status: ShareProjectStatus.PUBLISHED }, include: this.projectIncludes() });
+    const now = Date.now();
+    const cached = this.publicProjectCache.get(uuid);
+    if (cached && cached.expiry > now) {
+      return cached.data;
+    }
+
+    const project = await this.projectModel.findOne({ where: { uuid, status: ShareProjectStatus.PUBLISHED } });
     if (!project) throw new NotFoundException('Published Share Project not found');
     const [category, documents, images] = await Promise.all([
       this.categoryModel.findByPk(project.categoryId),
@@ -1311,6 +1319,9 @@ export class ShareProjectService {
     item.category = category ? { id: category.id, uuid: category.uuid, name: category.name, code: category.code } : null;
     item.documents = documents.map((doc) => doc.toJSON());
     item.images = images.map((img) => img.toJSON());
+
+    // In-memory cache for 60 seconds to ensure high performance
+    this.publicProjectCache.set(uuid, { data: item, expiry: now + 60_000 });
     return item;
   }
 
