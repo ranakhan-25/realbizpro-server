@@ -939,6 +939,9 @@ export class ShareProjectService {
     item.category = category ? { id: category.id, uuid: category.uuid, name: category.name, code: category.code } : null;
     item.documents = documents.map((doc) => doc.toJSON());
     item.images = images.map((img) => img.toJSON());
+    if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
+      item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
+    }
     return item;
   }
 
@@ -1404,11 +1407,30 @@ export class ShareProjectService {
     const data = rows.map((row) => {
       const item = row.toJSON() as any;
       item.category = categoryById.get(row.categoryId) || null;
+      if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
+        item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
+      }
       return item;
     });
     const result = { data, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
-    this.publicListCache.set(cacheKey, { data: result, expiry: now + 30_000 });
+    this.publicListCache.set(cacheKey, { data: result, expiry: now + 60_000 });
     return result;
+  }
+
+  async getProjectThumbnailBuffer(uuid: string): Promise<{ buffer: Buffer | null; contentType: string }> {
+    const project = await this.projectModel.findOne({ where: { uuid }, attributes: ['thumbnailUrl'] });
+    const thumb = project?.thumbnailUrl;
+    if (!thumb) return { buffer: null, contentType: '' };
+    if (thumb.startsWith('data:image/')) {
+      const match = thumb.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (match) {
+        return {
+          buffer: Buffer.from(match[2], 'base64'),
+          contentType: match[1],
+        };
+      }
+    }
+    return { buffer: null, contentType: '' };
   }
 
   async publicOne(uuid: string) {
@@ -1429,6 +1451,9 @@ export class ShareProjectService {
     item.category = category ? { id: category.id, uuid: category.uuid, name: category.name, code: category.code } : null;
     item.documents = documents.map((doc) => doc.toJSON());
     item.images = images.map((img) => img.toJSON());
+    if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
+      item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
+    }
 
     // In-memory cache for 60 seconds to ensure high performance
     this.publicProjectCache.set(uuid, { data: item, expiry: now + 60_000 });

@@ -10,6 +10,7 @@ import {
   Put,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -576,6 +577,21 @@ export class ShareProjectController {
       Number(limit),
     );
   }
+  @Public()
+  @Get('public/projects/:uuid/thumbnail')
+  async publicProjectThumbnail(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Res() res: any,
+  ) {
+    const { buffer, contentType } = await this.service.getProjectThumbnailBuffer(uuid);
+    if (!buffer) {
+      return res.status(404).send('Not found');
+    }
+    res.setHeader('Content-Type', contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    return res.end(buffer);
+  }
+
   @Public()
   @Get('public/projects/:uuid')
   publicProject(
