@@ -1400,7 +1400,36 @@ export class ShareProjectService {
       return cached.data;
     }
 
-    const { rows, count } = await this.projectModel.findAndCountAll({ where: { status: ShareProjectStatus.PUBLISHED }, limit, offset: (page - 1) * limit, order: [['publishedAt', 'DESC']], include: this.projectIncludes() });
+    const { rows, count } = await this.projectModel.findAndCountAll({
+      where: { status: ShareProjectStatus.PUBLISHED },
+      attributes: [
+        'id',
+        'uuid',
+        'code',
+        'name',
+        'location',
+        'pricePerShare',
+        'totalShares',
+        'expectedAnnualReturn',
+        'startDate',
+        'endDate',
+        'description',
+        'status',
+        'categoryId',
+        'publishedAt',
+        [
+          this.sequelize.literal(`CASE 
+            WHEN thumbnail_url IS NULL THEN '' 
+            WHEN thumbnail_url LIKE 'data:image%' THEN CONCAT('/realbizpro/api/v1/share-project/public/projects/', uuid, '/thumbnail')
+            ELSE thumbnail_url 
+          END`),
+          'thumbnailUrl',
+        ],
+      ],
+      limit,
+      offset: (page - 1) * limit,
+      order: [['publishedAt', 'DESC']],
+    });
     const categoryIds = [...new Set(rows.map((row) => row.categoryId))];
     const categories = await this.categoryModel.findAll({ where: { id: categoryIds } });
     const categoryById = new Map(categories.map((category) => [category.id, { id: category.id, uuid: category.uuid, name: category.name, code: category.code }]));
