@@ -118,6 +118,8 @@ export class ShareProject extends BaseModel<ShareProjectAttributes, ShareProject
   declare submittedAt?: Date;
   @Column({ type: DataType.DATE, allowNull: true, field: 'published_at' })
   declare publishedAt?: Date;
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: 'allow_owner_lead_view' })
+  declare allowOwnerLeadView: boolean;
 
   @HasMany(() => ShareProjectImage, { foreignKey: 'projectId', sourceKey: 'uuid' }) declare images?: ShareProjectImage[];
   @HasMany(() => ShareProjectDocument, { foreignKey: 'projectId', sourceKey: 'uuid' }) declare documents?: ShareProjectDocument[];

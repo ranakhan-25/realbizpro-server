@@ -20,7 +20,7 @@ export class CreateShareProjectDto {
   @ApiProperty() @Type(() => Number) @IsInt() @Min(1) totalShares: number;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) pricePerShare: number;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) minimumInvestment: number;
-  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() expectedAnnualReturn?: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) expectedAnnualReturn?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsDateString() startDate?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsDateString() endDate?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsArray() images?: ShareProjectAssetDto[];
@@ -53,7 +53,7 @@ export class PublicCreateShareProjectDto {
   @ApiProperty() @Type(() => Number) @IsInt() @Min(1) totalShares: number;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) pricePerShare: number;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) minimumInvestment: number;
-  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() expectedAnnualReturn?: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) expectedAnnualReturn?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsDateString() startDate?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsDateString() endDate?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsArray() images?: ShareProjectAssetDto[];
@@ -110,4 +110,16 @@ export class UpdateShareProjectCategoryDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() code?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() name?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+export class RecordProjectViewDto {
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) viewerId?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() visitorKey?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() viewerName?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() viewerEmail?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() viewerPhone?: string;
+}
+
+export class ToggleOwnerLeadPermitDto {
+  @ApiProperty() @IsBoolean() allowOwnerLeadView: boolean;
 }

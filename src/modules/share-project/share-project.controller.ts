@@ -33,6 +33,8 @@ import {
   UpdateShareProjectDto,
   PublicCreateShareProjectDto,
   PublicInvestmentRequestDto,
+  RecordProjectViewDto,
+  ToggleOwnerLeadPermitDto,
 } from './dto/share-project.dto';
 import { ShareProjectService } from './share-project.service';
 
@@ -738,5 +740,87 @@ export class ShareProjectController {
   @Delete('compare')
   clearCompare(@Req() req: any) {
     return this.service.clearUserCompare(req.user.id);
+  }
+
+  // ==================== BUYER VIEW LOGS, FAVORITES & OWNER LEADS ====================
+  @Public()
+  @Post('public/projects/:uuid/view')
+  recordProjectView(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Body() dto: RecordProjectViewDto,
+    @Req() req: any,
+  ) {
+    const ip =
+      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      '';
+    const userAgent = (req.headers['user-agent'] as string) || '';
+    const authUser = req.user || (dto.viewerId ? { id: dto.viewerId } : undefined);
+    return this.service.recordProjectView(uuid, dto, authUser, ip, userAgent);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Get('favorites')
+  getFavorites(@Req() req: any) {
+    return this.service.getUserFavorites(req.user.id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Get('favorites/status/:uuid')
+  getFavoriteStatus(
+    @Req() req: any,
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+  ) {
+    return this.service.getFavoriteStatus(req.user.id, uuid);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Post('favorites/toggle')
+  toggleFavorite(
+    @Req() req: any,
+    @Body('projectUuid') projectUuid: string,
+  ) {
+    return this.service.toggleProjectFavorite(req.user.id, projectUuid);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Get('admin/analytics/views')
+  adminProjectViews(@Query('projectUuid') projectUuid?: string) {
+    return this.service.adminProjectViews(projectUuid);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Get('admin/analytics/favorites')
+  adminProjectFavorites(@Query('projectUuid') projectUuid?: string) {
+    return this.service.adminProjectFavorites(projectUuid);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Patch('admin/projects/:uuid/owner-lead-permit')
+  setOwnerLeadPermit(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Body() dto: ToggleOwnerLeadPermitDto,
+  ) {
+    return this.service.setOwnerLeadPermit(uuid, dto.allowOwnerLeadView);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Get('user/projects/:uuid/interested-leads')
+  ownerInterestedLeads(
+    @Req() req: any,
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+  ) {
+    return this.service.ownerProjectInterestedLeads(req.user.id, uuid);
   }
 }

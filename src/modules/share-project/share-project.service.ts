@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { Op, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
@@ -12,6 +12,8 @@ import { ShareProjectReview, ShareProjectReviewDecision } from '../../database/m
 import { ShareProjectStatusHistory } from '../../database/models/share-project/share-project-status-history.model';
 import { ShareProjectInvestment, ShareProjectInvestmentStatus } from '../../database/models/share-project/share-project-investment.model';
 import { ShareProjectCompare } from '../../database/models/share-project/share-project-compare.model';
+import { ShareProjectView } from '../../database/models/share-project/share-project-view.model';
+import { ShareProjectFavorite } from '../../database/models/share-project/share-project-favorite.model';
 import {
   CreateShareProjectCategoryDto,
   CreateShareProjectDto,
@@ -20,13 +22,14 @@ import {
   UpdateShareProjectDto,
   PublicCreateShareProjectDto,
   PublicInvestmentRequestDto,
+  RecordProjectViewDto,
 } from './dto/share-project.dto';
 import { BANGLADESH_DIVISIONS, ALL_BANGLADESH_DISTRICTS } from '../locations/locations.data';
 import { EmailService } from '../email/email.service';
 import * as argon2 from 'argon2';
 
 @Injectable()
-export class ShareProjectService {
+export class ShareProjectService implements OnModuleInit {
   constructor(
     @InjectModel(ShareProject) private readonly projectModel: typeof ShareProject,
     @InjectModel(ShareUser) private readonly shareUserModel: typeof ShareUser,
@@ -38,9 +41,99 @@ export class ShareProjectService {
     @InjectModel(ShareProjectStatusHistory) private readonly historyModel: typeof ShareProjectStatusHistory,
     @InjectModel(ShareProjectInvestment) private readonly investmentModel: typeof ShareProjectInvestment,
     @InjectModel(ShareProjectCompare) private readonly compareModel: typeof ShareProjectCompare,
+    @InjectModel(ShareProjectView) private readonly viewModel: typeof ShareProjectView,
+    @InjectModel(ShareProjectFavorite) private readonly favoriteModel: typeof ShareProjectFavorite,
     private readonly sequelize: Sequelize,
     private readonly emailService: EmailService,
   ) {}
+
+  async onModuleInit() {
+    try {
+      await this.sequelize.query(`
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS allow_owner_lead_view BOOLEAN NOT NULL DEFAULT false;
+      `);
+      await this.sequelize.query(`
+        CREATE TABLE IF NOT EXISTS share_project_views (
+          id BIGSERIAL PRIMARY KEY,
+          uuid UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+          project_uuid UUID NOT NULL,
+          viewer_id BIGINT NULL,
+          viewer_name VARCHAR(200) NULL,
+          viewer_email VARCHAR(200) NULL,
+          viewer_phone VARCHAR(60) NULL,
+          visitor_key VARCHAR(160) NULL,
+          ip_address VARCHAR(80) NULL,
+          user_agent VARCHAR(500) NULL,
+          viewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          deleted_at TIMESTAMPTZ NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sp_views_project ON share_project_views(project_uuid);
+        CREATE INDEX IF NOT EXISTS idx_sp_views_viewer ON share_project_views(viewer_id);
+      `);
+      await this.sequelize.query(`
+        CREATE TABLE IF NOT EXISTS share_project_favorites (
+          id BIGSERIAL PRIMARY KEY,
+          uuid UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+          project_uuid UUID NOT NULL,
+          user_id BIGINT NOT NULL,
+          user_name VARCHAR(200) NULL,
+          user_email VARCHAR(200) NULL,
+          user_phone VARCHAR(60) NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          deleted_at TIMESTAMPTZ NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sp_fav_project ON share_project_favorites(project_uuid);
+        CREATE INDEX IF NOT EXISTS idx_sp_fav_user ON share_project_favorites(user_id);
+      `);
+    } catch (err) {
+      console.error('Failed to ensure share-project analytics tables:', err);
+    }
+  }
+
+  private thumbnailProjectionLiteral() {
+    return this.sequelize.literal(`CASE
+      WHEN thumbnail_url IS NULL THEN ''
+      WHEN thumbnail_url LIKE 'data:image%' THEN CONCAT('/realbizpro/api/v1/share-project/public/projects/', uuid, '/thumbnail')
+      ELSE thumbnail_url
+    END`);
+  }
+
+  private lightweightProjectAttributes(): any[] {
+    return [
+      'id',
+      'uuid',
+      'code',
+      'ownerId',
+      'categoryId',
+      'name',
+      'description',
+      'location',
+      'totalInvestmentAmount',
+      'totalShares',
+      'pricePerShare',
+      'minimumInvestment',
+      'expectedAnnualReturn',
+      'startDate',
+      'endDate',
+      'status',
+      'rejectionReason',
+      'submittedAt',
+      'publishedAt',
+      'allowOwnerLeadView',
+      'creatorName',
+      'creatorEmail',
+      'creatorPhone',
+      'companyName',
+      'createdAt',
+      'updatedAt',
+      'deletedAt',
+      [this.thumbnailProjectionLiteral(), 'thumbnailUrl'],
+    ];
+  }
 
   private publicProjectCache = new Map<string, { data: any; expiry: number }>();
   private publicListCache = new Map<string, { data: any; expiry: number }>();
@@ -234,7 +327,11 @@ export class ShareProjectService {
     const ownerWhere = this.ownerProjectWhere(ownerId, email);
     const where: any = status ? { [Op.and]: [ownerWhere, { status }] } : ownerWhere;
     const { rows, count } = await this.projectModel.findAndCountAll({
-      where, limit, offset: (page - 1) * limit, order: [['createdAt', 'DESC']], include: this.projectIncludes(),
+      where,
+      attributes: this.lightweightProjectAttributes(),
+      limit,
+      offset: (page - 1) * limit,
+      order: [['createdAt', 'DESC']],
     });
     return { data: rows, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
   }
@@ -742,16 +839,22 @@ export class ShareProjectService {
     });
     const projectUuids = [...new Set(rows.map((row) => row.projectId))];
     const investorIds = [...new Set(rows.map((row) => row.investorId))];
-    const projects = projectUuids.length ? await this.projectModel.findAll({
-      where: { uuid: { [Op.in]: projectUuids } },
-      attributes: ['uuid', 'name', 'location', 'status', 'thumbnailUrl'],
-      paranoid: false,
-    }) : [];
-    const investors = investorIds.length ? await this.shareUserModel.findAll({
-      where: { id: { [Op.in]: investorIds } },
-      attributes: ['id', 'uuid', 'name', 'email', 'phone'],
-      paranoid: false,
-    }) : [];
+    const [projects, investors] = await Promise.all([
+      projectUuids.length
+        ? this.projectModel.findAll({
+            where: { uuid: { [Op.in]: projectUuids } },
+            attributes: ['uuid', 'name', 'location', 'status', [this.thumbnailProjectionLiteral(), 'thumbnailUrl']],
+            paranoid: false,
+          })
+        : Promise.resolve([]),
+      investorIds.length
+        ? this.shareUserModel.findAll({
+            where: { id: { [Op.in]: investorIds } },
+            attributes: ['id', 'uuid', 'name', 'email', 'phone'],
+            paranoid: false,
+          })
+        : Promise.resolve([]),
+    ]);
     const projectByUuid = new Map(projects.map((project) => [project.uuid, project]));
     const investorById = new Map(investors.map((investor) => [investor.id, investor]));
     const data = rows.map((row) => {
@@ -900,7 +1003,11 @@ export class ShareProjectService {
     if (status) where.status = status;
     if (search) where[Op.or] = [{ name: { [Op.like]: `%${search}%` } }, { location: { [Op.like]: `%${search}%` } }];
     const { rows, count } = await this.projectModel.findAndCountAll({
-      where, limit, offset: (page - 1) * limit, order: [['createdAt', 'DESC']], include: this.projectIncludes(),
+      where,
+      attributes: this.lightweightProjectAttributes(),
+      limit,
+      offset: (page - 1) * limit,
+      order: [['createdAt', 'DESC']],
     });
     return { data: rows, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
   }
@@ -976,49 +1083,49 @@ export class ShareProjectService {
       return project.reload({ transaction });
     });
 
-    // Notify Project Creator / Owner via Email
-    let recipientEmail = project.creatorEmail;
-    let recipientName = project.creatorName;
-    if (!recipientEmail && project.ownerId) {
-      const owner = await this.shareUserModel.findByPk(project.ownerId);
-      if (owner) {
-        recipientEmail = owner.email;
-        recipientName = recipientName || owner.name;
-      }
-    }
-
-    if (recipientEmail) {
+    // Notify Project Creator / Owner via Email asynchronously (non-blocking)
+    void (async () => {
       try {
-        const statusLabel = nextStatus === ShareProjectStatus.PUBLISHED ? 'Published' : nextStatus === ShareProjectStatus.APPROVED ? 'Approved' : nextStatus === ShareProjectStatus.REJECTED ? 'Rejected' : nextStatus;
-        const statusColor = nextStatus === ShareProjectStatus.APPROVED || nextStatus === ShareProjectStatus.PUBLISHED ? '#059669' : nextStatus === ShareProjectStatus.REJECTED ? '#e11d48' : '#475569';
-
-        await this.emailService.sendMail({
-          to: recipientEmail,
-          subject: `[RealBiz Pro] Project ${statusLabel}: ${project.name}`,
-          html: `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-              <div style="border-bottom: 2px solid #10b981; padding-bottom: 16px; margin-bottom: 20px;">
-                <h2 style="color: #0f172a; margin: 0; font-size: 20px;">RealBiz Pro - Project Status Update</h2>
+        let recipientEmail = project.creatorEmail;
+        let recipientName = project.creatorName;
+        if (!recipientEmail && project.ownerId) {
+          const owner = await this.shareUserModel.findByPk(project.ownerId);
+          if (owner) {
+            recipientEmail = owner.email;
+            recipientName = recipientName || owner.name;
+          }
+        }
+        if (recipientEmail) {
+          const statusLabel = nextStatus === ShareProjectStatus.PUBLISHED ? 'Published' : nextStatus === ShareProjectStatus.APPROVED ? 'Approved' : nextStatus === ShareProjectStatus.REJECTED ? 'Rejected' : nextStatus;
+          const statusColor = nextStatus === ShareProjectStatus.APPROVED || nextStatus === ShareProjectStatus.PUBLISHED ? '#059669' : nextStatus === ShareProjectStatus.REJECTED ? '#e11d48' : '#475569';
+          await this.emailService.sendMail({
+            to: recipientEmail,
+            subject: `[RealBiz Pro] Project ${statusLabel}: ${project.name}`,
+            html: `
+              <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+                <div style="border-bottom: 2px solid #10b981; padding-bottom: 16px; margin-bottom: 20px;">
+                  <h2 style="color: #0f172a; margin: 0; font-size: 20px;">RealBiz Pro - Project Status Update</h2>
+                </div>
+                <p style="color: #334155; font-size: 15px;">Hello <strong>${recipientName || 'Project Creator'}</strong>,</p>
+                <p style="color: #334155; font-size: 14px; line-height: 1.6;">
+                  Your project <strong>${project.name}</strong> has been updated to:
+                </p>
+                <div style="background: #f8fafc; border-left: 4px solid ${statusColor}; padding: 16px; border-radius: 6px; margin: 20px 0;">
+                  <p style="margin: 0 0 8px 0; font-size: 14px; color: #64748b;">Status: <strong style="color: ${statusColor}; font-size: 16px; text-transform: uppercase;">${statusLabel}</strong></p>
+                  <p style="margin: 0 0 8px 0; font-size: 14px; color: #64748b;">Project Code: <strong style="color: #0f172a;">${project.code || updated.uuid}</strong></p>
+                  ${reason ? `<p style="margin: 8px 0 0 0; font-size: 14px; color: #e11d48;"><strong>Decision Note / Reason:</strong> ${reason}</p>` : ''}
+                </div>
+                <p style="color: #64748b; font-size: 13px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
+                  Thank you for choosing RealBiz Pro. If you have any questions, please contact our support team.
+                </p>
               </div>
-              <p style="color: #334155; font-size: 15px;">Hello <strong>${recipientName || 'Project Creator'}</strong>,</p>
-              <p style="color: #334155; font-size: 14px; line-height: 1.6;">
-                Your project <strong>${project.name}</strong> has been updated to:
-              </p>
-              <div style="background: #f8fafc; border-left: 4px solid ${statusColor}; padding: 16px; border-radius: 6px; margin: 20px 0;">
-                <p style="margin: 0 0 8px 0; font-size: 14px; color: #64748b;">Status: <strong style="color: ${statusColor}; font-size: 16px; text-transform: uppercase;">${statusLabel}</strong></p>
-                <p style="margin: 0 0 8px 0; font-size: 14px; color: #64748b;">Project Code: <strong style="color: #0f172a;">${project.code || updated.uuid}</strong></p>
-                ${reason ? `<p style="margin: 8px 0 0 0; font-size: 14px; color: #e11d48;"><strong>Decision Note / Reason:</strong> ${reason}</p>` : ''}
-              </div>
-              <p style="color: #64748b; font-size: 13px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-                Thank you for choosing RealBiz Pro. If you have any questions, please contact our support team.
-              </p>
-            </div>
-          `,
-        });
+            `,
+          });
+        }
       } catch (mailError) {
         console.error('Failed to send project status email:', mailError);
       }
-    }
+    })();
     return updated;
   }
 
@@ -1039,17 +1146,16 @@ export class ShareProjectService {
 
   async adminTrash(page = 1, limit = 10) {
     const { rows, count } = await this.projectModel.findAndCountAll({
-      where: {},
+      where: { deletedAt: { [Op.ne]: null } },
+      attributes: this.lightweightProjectAttributes(),
       paranoid: false,
       limit,
       offset: (page - 1) * limit,
       order: [['deletedAt', 'DESC']],
-      include: this.projectIncludes(),
     });
-    const trash = rows.filter((project) => !!project.deletedAt);
     return {
-      data: trash,
-      meta: { total: trash.length, page, limit, totalPages: Math.ceil(trash.length / limit) },
+      data: rows,
+      meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) },
     };
   }
 
@@ -1296,98 +1402,102 @@ export class ShareProjectService {
       status: approved ? ShareProjectInvestmentStatus.CONFIRMED : ShareProjectInvestmentStatus.CANCELLED,
     });
 
-    const project = await this.projectModel.findOne({ where: { uuid: investment.projectId } });
-    const projectName = project?.name || 'Share Project';
+    // Send review & creator emails asynchronously (non-blocking)
+    void (async () => {
+      const project = await this.projectModel.findOne({
+        where: { uuid: investment.projectId },
+        attributes: ['uuid', 'name', 'creatorEmail', 'ownerId'],
+      });
+      const projectName = project?.name || 'Share Project';
 
-    let recipientEmail = investment.investorEmail;
-    if (!recipientEmail && investment.investorId) {
-      const investor = await this.shareUserModel.findByPk(investment.investorId);
-      recipientEmail = investor?.email;
-    }
-
-    // Send review email to investor
-    if (recipientEmail) {
-      try {
-        const statusTitle = approved ? 'Investment Approved & Confirmed' : 'Investment Request Rejected';
-        const statusColor = approved ? '#059669' : '#e11d48';
-
-        await this.emailService.sendMail({
-          to: recipientEmail,
-          subject: `[RealBiz Pro] ${statusTitle} - ${projectName} (${investment.code || ''})`,
-          html: `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-              <div style="border-bottom: 2px solid ${statusColor}; padding-bottom: 16px; margin-bottom: 20px;">
-                <h2 style="color: #0f172a; margin: 0; font-size: 20px;">${statusTitle}</h2>
-              </div>
-              <p style="color: #334155; font-size: 15px;">Dear <strong>${investment.investorName || 'Investor'}</strong>,</p>
-              <p style="color: #334155; font-size: 14px; line-height: 1.6;">
-                Your investment request for <strong>${projectName}</strong> has been officially <strong>${approved ? 'APPROVED & CONFIRMED' : 'REJECTED'}</strong> by Admin.
-              </p>
-              <div style="background: #f8fafc; border-left: 4px solid ${statusColor}; padding: 18px; border-radius: 8px; margin: 20px 0;">
-                <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
-                  <tr>
-                    <td style="padding: 6px 0; color: #64748b;">Investment Code:</td>
-                    <td style="padding: 6px 0; font-weight: bold; color: #0f172a; text-align: right;">${investment.code || ''}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding: 6px 0; color: #64748b;">Project:</td>
-                    <td style="padding: 6px 0; font-weight: bold; color: #0f172a; text-align: right;">${projectName}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding: 6px 0; color: #64748b;">Shares Quantity:</td>
-                    <td style="padding: 6px 0; font-weight: bold; color: #0f172a; text-align: right;">${investment.quantity}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding: 6px 0; color: #64748b;">Total Amount:</td>
-                    <td style="padding: 6px 0; font-weight: bold; color: #059669; text-align: right; font-size: 16px;">৳${Number(investment.totalAmount).toLocaleString()}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding: 6px 0; color: #64748b;">Status:</td>
-                    <td style="padding: 6px 0; font-weight: bold; color: ${statusColor}; text-align: right; text-transform: uppercase;">${approved ? 'Confirmed' : 'Cancelled'}</td>
-                  </tr>
-                  ${!approved && reason ? `
-                  <tr>
-                    <td style="padding: 8px 0 0 0; color: #e11d48;" colspan="2"><strong>Decision Note / Reason:</strong> ${reason}</td>
-                  </tr>
-                  ` : ''}
-                </table>
-              </div>
-              <p style="color: #64748b; font-size: 13px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-                Thank you for investing with RealBiz Pro. You can view your portfolio anytime on our portal.
-              </p>
-            </div>
-          `,
-        });
-      } catch (mailError) {
-        console.error('Failed to send investment review email to investor:', mailError);
+      let recipientEmail = investment.investorEmail;
+      if (!recipientEmail && investment.investorId) {
+        const investor = await this.shareUserModel.findByPk(investment.investorId, { attributes: ['email'] });
+        recipientEmail = investor?.email;
       }
-    }
 
-    // Also notify project creator when investment is approved
-    if (approved && project) {
-      try {
-        let creatorEmail = project.creatorEmail;
-        if (!creatorEmail && project.ownerId) {
-          const owner = await this.shareUserModel.findByPk(project.ownerId);
-          creatorEmail = owner?.email;
-        }
-        if (creatorEmail) {
+      if (recipientEmail) {
+        try {
+          const statusTitle = approved ? 'Investment Approved & Confirmed' : 'Investment Request Rejected';
+          const statusColor = approved ? '#059669' : '#e11d48';
+
           await this.emailService.sendMail({
-            to: creatorEmail,
-            subject: `[RealBiz Pro] Investment Confirmed for ${projectName}`,
+            to: recipientEmail,
+            subject: `[RealBiz Pro] ${statusTitle} - ${projectName} (${investment.code || ''})`,
             html: `
               <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-                <h3 style="color: #059669; margin-top: 0;">Investment Confirmed!</h3>
-                <p style="color: #334155; font-size: 14px;">An investment of <strong>${investment.quantity} shares</strong> (Total: ৳${Number(investment.totalAmount).toLocaleString()}) for your project <strong>${projectName}</strong> has been approved by Admin.</p>
-                <p style="color: #64748b; font-size: 13px;">Investment Code: <strong>${investment.code || ''}</strong></p>
+                <div style="border-bottom: 2px solid ${statusColor}; padding-bottom: 16px; margin-bottom: 20px;">
+                  <h2 style="color: #0f172a; margin: 0; font-size: 20px;">${statusTitle}</h2>
+                </div>
+                <p style="color: #334155; font-size: 15px;">Dear <strong>${investment.investorName || 'Investor'}</strong>,</p>
+                <p style="color: #334155; font-size: 14px; line-height: 1.6;">
+                  Your investment request for <strong>${projectName}</strong> has been officially <strong>${approved ? 'APPROVED & CONFIRMED' : 'REJECTED'}</strong> by Admin.
+                </p>
+                <div style="background: #f8fafc; border-left: 4px solid ${statusColor}; padding: 18px; border-radius: 8px; margin: 20px 0;">
+                  <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+                    <tr>
+                      <td style="padding: 6px 0; color: #64748b;">Investment Code:</td>
+                      <td style="padding: 6px 0; font-weight: bold; color: #0f172a; text-align: right;">${investment.code || ''}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 6px 0; color: #64748b;">Project:</td>
+                      <td style="padding: 6px 0; font-weight: bold; color: #0f172a; text-align: right;">${projectName}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 6px 0; color: #64748b;">Shares Quantity:</td>
+                      <td style="padding: 6px 0; font-weight: bold; color: #0f172a; text-align: right;">${investment.quantity}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 6px 0; color: #64748b;">Total Amount:</td>
+                      <td style="padding: 6px 0; font-weight: bold; color: #059669; text-align: right; font-size: 16px;">৳${Number(investment.totalAmount).toLocaleString()}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 6px 0; color: #64748b;">Status:</td>
+                      <td style="padding: 6px 0; font-weight: bold; color: ${statusColor}; text-align: right; text-transform: uppercase;">${approved ? 'Confirmed' : 'Cancelled'}</td>
+                    </tr>
+                    ${!approved && reason ? `
+                    <tr>
+                      <td style="padding: 8px 0 0 0; color: #e11d48;" colspan="2"><strong>Decision Note / Reason:</strong> ${reason}</td>
+                    </tr>
+                    ` : ''}
+                  </table>
+                </div>
+                <p style="color: #64748b; font-size: 13px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
+                  Thank you for investing with RealBiz Pro. You can view your portfolio anytime on our portal.
+                </p>
               </div>
             `,
           });
+        } catch (mailError) {
+          console.error('Failed to send investment review email to investor:', mailError);
         }
-      } catch (creatorMailErr) {
-        console.error('Failed to notify project creator of approved investment:', creatorMailErr);
       }
-    }
+
+      if (approved && project) {
+        try {
+          let creatorEmail = project.creatorEmail;
+          if (!creatorEmail && project.ownerId) {
+            const owner = await this.shareUserModel.findByPk(project.ownerId, { attributes: ['email'] });
+            creatorEmail = owner?.email;
+          }
+          if (creatorEmail) {
+            await this.emailService.sendMail({
+              to: creatorEmail,
+              subject: `[RealBiz Pro] Investment Confirmed for ${projectName}`,
+              html: `
+                <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+                  <h3 style="color: #059669; margin-top: 0;">Investment Confirmed!</h3>
+                  <p style="color: #334155; font-size: 14px;">An investment of <strong>${investment.quantity} shares</strong> (Total: ৳${Number(investment.totalAmount).toLocaleString()}) for your project <strong>${projectName}</strong> has been approved by Admin.</p>
+                  <p style="color: #64748b; font-size: 13px;">Investment Code: <strong>${investment.code || ''}</strong></p>
+                </div>
+              `,
+            });
+          }
+        } catch (creatorMailErr) {
+          console.error('Failed to notify project creator of approved investment:', creatorMailErr);
+        }
+      }
+    })();
 
     return investment;
   }
@@ -1716,5 +1826,324 @@ export class ShareProjectService {
       force: true,
     });
     return { action: 'cleared', list: [] };
+  }
+
+  // =========================================================================
+  // Buyer View Logs, Favorites & Owner Interested Leads
+  // =========================================================================
+
+  async recordProjectView(
+    projectUuid: string,
+    dto: RecordProjectViewDto,
+    authUser?: { id?: number; name?: string; email?: string; phone?: string },
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const project = await this.projectModel.findOne({
+      where: { uuid: projectUuid },
+      attributes: ['uuid'],
+    });
+    if (!project) throw new NotFoundException('Share Project not found');
+
+    let viewerId: number | null = authUser?.id ? Number(authUser.id) : null;
+    let viewerName = dto.viewerName?.trim() || authUser?.name || null;
+    let viewerEmail = dto.viewerEmail?.trim() || authUser?.email || null;
+    let viewerPhone = dto.viewerPhone?.trim() || authUser?.phone || null;
+
+    if (viewerId && (!viewerName || !viewerEmail)) {
+      const user = await this.shareUserModel.findByPk(viewerId, {
+        attributes: ['id', 'name', 'email', 'phone'],
+      });
+      if (user) {
+        viewerName = viewerName || user.name || null;
+        viewerEmail = viewerEmail || user.email || null;
+        viewerPhone = viewerPhone || user.phone || null;
+      }
+    }
+
+    const visitorKey = viewerId
+      ? `user:${viewerId}`
+      : viewerEmail
+        ? `email:${viewerEmail.toLowerCase()}`
+        : dto.visitorKey?.trim() || (ipAddress ? `ip:${ipAddress}` : 'guest:anonymous');
+
+    const now = new Date();
+    await this.viewModel.create({
+      projectId: projectUuid,
+      viewerId,
+      viewerName: viewerName || 'Guest Buyer',
+      viewerEmail,
+      viewerPhone,
+      visitorKey,
+      ipAddress: ipAddress || null,
+      userAgent: userAgent ? userAgent.slice(0, 480) : null,
+      viewedAt: now,
+    });
+
+    return { recorded: true, viewedAt: now.toISOString() };
+  }
+
+  async toggleProjectFavorite(userId: number, projectUuid: string) {
+    if (!projectUuid) throw new BadRequestException('Project UUID is required');
+    const existing = await this.favoriteModel.findOne({
+      where: { userId, projectId: projectUuid },
+    });
+    if (existing) {
+      await existing.destroy({ force: true });
+      return { favorited: false, projectUuid };
+    }
+
+    const [project, user] = await Promise.all([
+      this.projectModel.findOne({ where: { uuid: projectUuid }, attributes: ['uuid'] }),
+      this.shareUserModel.findByPk(userId, { attributes: ['id', 'name', 'email', 'phone'] }),
+    ]);
+    if (!project) throw new NotFoundException('Share Project not found');
+
+    await this.favoriteModel.create({
+      projectId: projectUuid,
+      userId,
+      userName: user?.name || null,
+      userEmail: user?.email || null,
+      userPhone: user?.phone || null,
+    });
+
+    return { favorited: true, projectUuid };
+  }
+
+  async getFavoriteStatus(userId: number, projectUuid: string) {
+    const existing = await this.favoriteModel.findOne({
+      where: { userId, projectId: projectUuid },
+      attributes: ['id'],
+    });
+    return { favorited: !!existing, projectUuid };
+  }
+
+  async getUserFavorites(userId: number) {
+    const favs = await this.favoriteModel.findAll({
+      where: { userId },
+      order: [['createdAt', 'DESC']],
+    });
+    if (!favs.length) return [];
+    const uuids = favs.map((f) => f.projectId);
+    const projects = await this.projectModel.findAll({
+      where: { uuid: { [Op.in]: uuids } },
+      attributes: this.lightweightProjectAttributes(),
+    });
+    const projectMap = new Map(projects.map((p) => [p.uuid, p]));
+    return favs
+      .map((f) => ({
+        uuid: f.uuid,
+        projectUuid: f.projectId,
+        createdAt: f.createdAt,
+        project: projectMap.get(f.projectId) || null,
+      }))
+      .filter((x) => !!x.project);
+  }
+
+  private groupViewsByUserAndProject(
+    views: ShareProjectView[],
+    projectMap: Map<string, any>,
+    favorites: ShareProjectFavorite[],
+  ) {
+    const favSet = new Set(
+      favorites.map((f) => `${f.projectId}::${f.userId || (f.userEmail || '').toLowerCase()}`),
+    );
+    const groups = new Map<string, {
+      key: string;
+      projectUuid: string;
+      projectName: string;
+      projectCode: string;
+      projectLocation: string;
+      allowOwnerLeadView: boolean;
+      viewerId: number | null;
+      viewerName: string;
+      viewerEmail: string;
+      viewerPhone: string;
+      visitorKey: string;
+      viewCount: number;
+      isFavorited: boolean;
+      firstViewedAt: Date;
+      lastViewedAt: Date;
+      timestamps: { viewedAt: Date; ipAddress: string | null }[];
+    }>();
+
+    for (const v of views) {
+      const p = projectMap.get(v.projectId);
+      const userKey = v.viewerId
+        ? `user:${v.viewerId}`
+        : v.viewerEmail
+          ? `email:${v.viewerEmail.toLowerCase()}`
+          : v.visitorKey || 'guest';
+      const groupKey = `${v.projectId}::${userKey}`;
+      const viewedAt = v.viewedAt || v.createdAt;
+      const favMatch = v.viewerId
+        ? favSet.has(`${v.projectId}::${v.viewerId}`)
+        : v.viewerEmail
+          ? favSet.has(`${v.projectId}::${v.viewerEmail.toLowerCase()}`)
+          : false;
+
+      const existing = groups.get(groupKey);
+      if (!existing) {
+        groups.set(groupKey, {
+          key: groupKey,
+          projectUuid: v.projectId,
+          projectName: p?.name || 'Unknown Project',
+          projectCode: p?.code || '',
+          projectLocation: p?.location || '',
+          allowOwnerLeadView: Boolean(p?.allowOwnerLeadView),
+          viewerId: v.viewerId || null,
+          viewerName: v.viewerName || 'Guest Buyer',
+          viewerEmail: v.viewerEmail || '',
+          viewerPhone: v.viewerPhone || '',
+          visitorKey: userKey,
+          viewCount: 1,
+          isFavorited: favMatch,
+          firstViewedAt: viewedAt,
+          lastViewedAt: viewedAt,
+          timestamps: [{ viewedAt, ipAddress: v.ipAddress || null }],
+        });
+      } else {
+        existing.viewCount += 1;
+        existing.isFavorited = existing.isFavorited || favMatch;
+        if (new Date(viewedAt) > new Date(existing.lastViewedAt)) {
+          existing.lastViewedAt = viewedAt;
+        }
+        if (new Date(viewedAt) < new Date(existing.firstViewedAt)) {
+          existing.firstViewedAt = viewedAt;
+        }
+        if ((!existing.viewerName || existing.viewerName === 'Guest Buyer') && v.viewerName) {
+          existing.viewerName = v.viewerName;
+        }
+        if (!existing.viewerEmail && v.viewerEmail) existing.viewerEmail = v.viewerEmail;
+        if (!existing.viewerPhone && v.viewerPhone) existing.viewerPhone = v.viewerPhone;
+        existing.timestamps.push({ viewedAt, ipAddress: v.ipAddress || null });
+      }
+    }
+
+    return Array.from(groups.values()).sort(
+      (a, b) => new Date(b.lastViewedAt).getTime() - new Date(a.lastViewedAt).getTime(),
+    );
+  }
+
+  async adminProjectViews(projectUuid?: string) {
+    const where: any = {};
+    if (projectUuid) where.projectId = projectUuid;
+
+    const [views, favorites] = await Promise.all([
+      this.viewModel.findAll({
+        where,
+        order: [['viewedAt', 'DESC']],
+        limit: 2000,
+      }),
+      this.favoriteModel.findAll({
+        where: projectUuid ? { projectId: projectUuid } : {},
+      }),
+    ]);
+
+    const projectUuids = [...new Set(views.map((v) => v.projectId))];
+    const projects = projectUuids.length
+      ? await this.projectModel.findAll({
+          where: { uuid: { [Op.in]: projectUuids } },
+          attributes: ['uuid', 'name', 'code', 'location', 'allowOwnerLeadView'],
+          paranoid: false,
+        })
+      : [];
+    const projectMap = new Map(projects.map((p) => [p.uuid, p]));
+
+    return this.groupViewsByUserAndProject(views, projectMap, favorites);
+  }
+
+  async adminProjectFavorites(projectUuid?: string) {
+    const where: any = {};
+    if (projectUuid) where.projectId = projectUuid;
+
+    const favs = await this.favoriteModel.findAll({
+      where,
+      order: [['createdAt', 'DESC']],
+      limit: 1000,
+    });
+
+    const projectUuids = [...new Set(favs.map((f) => f.projectId))];
+    const projects = projectUuids.length
+      ? await this.projectModel.findAll({
+          where: { uuid: { [Op.in]: projectUuids } },
+          attributes: ['uuid', 'name', 'code', 'location', 'allowOwnerLeadView'],
+          paranoid: false,
+        })
+      : [];
+    const projectMap = new Map(projects.map((p) => [p.uuid, p]));
+
+    return favs.map((f) => {
+      const p = projectMap.get(f.projectId);
+      return {
+        uuid: f.uuid,
+        projectUuid: f.projectId,
+        projectName: p?.name || 'Unknown Project',
+        projectCode: p?.code || '',
+        projectLocation: p?.location || '',
+        allowOwnerLeadView: Boolean(p?.allowOwnerLeadView),
+        userId: f.userId,
+        userName: f.userName || 'Buyer',
+        userEmail: f.userEmail || '',
+        userPhone: f.userPhone || '',
+        favoritedAt: f.createdAt,
+      };
+    });
+  }
+
+  async setOwnerLeadPermit(projectUuid: string, allowOwnerLeadView: boolean) {
+    const project = await this.projectModel.findOne({ where: { uuid: projectUuid } });
+    if (!project) throw new NotFoundException('Share Project not found');
+    await project.update({ allowOwnerLeadView } as any);
+    return {
+      uuid: project.uuid,
+      allowOwnerLeadView: Boolean(project.allowOwnerLeadView),
+    };
+  }
+
+  async ownerProjectInterestedLeads(ownerId: number, projectUuid: string) {
+    const { email } = await this.getShareUserIdentity(ownerId);
+    const ownerWhere = this.ownerProjectWhere(ownerId, email);
+    const project = await this.projectModel.findOne({
+      where: { [Op.and]: [{ uuid: projectUuid }, ownerWhere] },
+      attributes: ['uuid', 'name', 'code', 'location', 'allowOwnerLeadView'],
+    });
+    if (!project) throw new NotFoundException('Share Project not found or access denied');
+
+    if (!project.allowOwnerLeadView) {
+      return {
+        permitted: false,
+        views: [],
+        favorites: [],
+      };
+    }
+
+    const [views, favorites] = await Promise.all([
+      this.viewModel.findAll({
+        where: { projectId: project.uuid },
+        order: [['viewedAt', 'DESC']],
+        limit: 1000,
+      }),
+      this.favoriteModel.findAll({
+        where: { projectId: project.uuid },
+        order: [['createdAt', 'DESC']],
+      }),
+    ]);
+
+    const projectMap = new Map([[project.uuid, project]]);
+    const groupedViews = this.groupViewsByUserAndProject(views, projectMap, favorites);
+
+    return {
+      permitted: true,
+      views: groupedViews,
+      favorites: favorites.map((f) => ({
+        uuid: f.uuid,
+        userId: f.userId,
+        userName: f.userName || 'Buyer',
+        userEmail: f.userEmail || '',
+        userPhone: f.userPhone || '',
+        favoritedAt: f.createdAt,
+      })),
+    };
   }
 }
