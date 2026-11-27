@@ -848,4 +848,25 @@ export class ShareProjectController {
   ) {
     return this.service.ownerProjectInterestedLeads(req.user.id, uuid);
   }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Patch('user/projects/:uuid/thumbnail')
+  ownerUpdateProjectThumbnail(
+    @Req() req: any,
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Body('thumbnailUrl') thumbnailUrl: string,
+  ) {
+    return this.service.ownerUpdateProjectThumbnail(req.user.id, uuid, thumbnailUrl);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Post('user/projects/apply-default-image')
+  ownerApplyDefaultImage(
+    @Req() req: any,
+    @Body('defaultImageUrl') defaultImageUrl: string,
+  ) {
+    return this.service.ownerApplyDefaultImageToEmptyProjects(req.user.id, defaultImageUrl);
+  }
 }

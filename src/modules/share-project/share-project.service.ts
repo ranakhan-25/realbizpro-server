@@ -2132,6 +2132,44 @@ export class ShareProjectService implements OnModuleInit {
     return { updatedCount: affectedCount };
   }
 
+  async ownerUpdateProjectThumbnail(ownerId: number, projectUuid: string, thumbnailUrl: string) {
+    const { email } = await this.getShareUserIdentity(ownerId);
+    const ownerWhere = this.ownerProjectWhere(ownerId, email);
+    const project = await this.projectModel.findOne({
+      where: { [Op.and]: [{ uuid: projectUuid }, ownerWhere] },
+    });
+    if (!project) throw new NotFoundException('Share Project not found or access denied');
+    const cleanUrl = (thumbnailUrl || '').trim();
+    await project.update({ thumbnailUrl: cleanUrl || null } as any);
+    this.clearPublicCache();
+    return {
+      uuid: project.uuid,
+      thumbnailUrl: cleanUrl.startsWith('data:image')
+        ? `/realbizpro/api/v1/share-project/public/projects/${project.uuid}/thumbnail`
+        : cleanUrl,
+    };
+  }
+
+  async ownerApplyDefaultImageToEmptyProjects(ownerId: number, defaultImageUrl: string) {
+    const cleanUrl = (defaultImageUrl || '').trim();
+    if (!cleanUrl) throw new BadRequestException('Default image URL is required');
+    const { email } = await this.getShareUserIdentity(ownerId);
+    const ownerWhere = this.ownerProjectWhere(ownerId, email);
+    const [affectedCount] = await this.projectModel.update(
+      { thumbnailUrl: cleanUrl } as any,
+      {
+        where: {
+          [Op.and]: [
+            ownerWhere,
+            { [Op.or]: [{ thumbnailUrl: null }, { thumbnailUrl: '' }] },
+          ],
+        },
+      },
+    );
+    this.clearPublicCache();
+    return { updatedCount: affectedCount };
+  }
+
   async ownerProjectInterestedLeads(ownerId: number, projectUuid: string) {
     const { email } = await this.getShareUserIdentity(ownerId);
     const ownerWhere = this.ownerProjectWhere(ownerId, email);
