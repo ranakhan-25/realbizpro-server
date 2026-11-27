@@ -815,6 +815,31 @@ export class ShareProjectController {
   }
 
   @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Patch('admin/projects/:uuid/thumbnail')
+  adminUpdateProjectThumbnail(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Body('thumbnailUrl') thumbnailUrl: string,
+  ) {
+    return this.service.adminUpdateProjectThumbnail(uuid, thumbnailUrl);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Post('admin/projects/apply-default-image')
+  adminApplyDefaultImage(
+    @Body('defaultImageUrl') defaultImageUrl: string,
+    @Body('categoryId') categoryId?: number,
+  ) {
+    return this.service.adminApplyDefaultImageToEmptyProjects(
+      defaultImageUrl,
+      categoryId ? Number(categoryId) : undefined,
+    );
+  }
+
+  @ApiBearerAuth()
   @UseGuards(ShareUserAuthGuard)
   @Get('user/projects/:uuid/interested-leads')
   ownerInterestedLeads(

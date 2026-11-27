@@ -2101,6 +2101,37 @@ export class ShareProjectService implements OnModuleInit {
     };
   }
 
+  async adminUpdateProjectThumbnail(projectUuid: string, thumbnailUrl: string) {
+    const project = await this.projectModel.findOne({ where: { uuid: projectUuid } });
+    if (!project) throw new NotFoundException('Share Project not found');
+    const cleanUrl = (thumbnailUrl || '').trim();
+    await project.update({ thumbnailUrl: cleanUrl || null } as any);
+    this.clearPublicCache();
+    return {
+      uuid: project.uuid,
+      thumbnailUrl: cleanUrl.startsWith('data:image')
+        ? `/realbizpro/api/v1/share-project/public/projects/${project.uuid}/thumbnail`
+        : cleanUrl,
+    };
+  }
+
+  async adminApplyDefaultImageToEmptyProjects(defaultImageUrl: string, categoryId?: number) {
+    const cleanUrl = (defaultImageUrl || '').trim();
+    if (!cleanUrl) throw new BadRequestException('Default image URL is required');
+    const where: any = {
+      [Op.or]: [{ thumbnailUrl: null }, { thumbnailUrl: '' }],
+    };
+    if (categoryId) {
+      where.categoryId = categoryId;
+    }
+    const [affectedCount] = await this.projectModel.update(
+      { thumbnailUrl: cleanUrl } as any,
+      { where },
+    );
+    this.clearPublicCache();
+    return { updatedCount: affectedCount };
+  }
+
   async ownerProjectInterestedLeads(ownerId: number, projectUuid: string) {
     const { email } = await this.getShareUserIdentity(ownerId);
     const ownerWhere = this.ownerProjectWhere(ownerId, email);
