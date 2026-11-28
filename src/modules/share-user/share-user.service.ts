@@ -56,6 +56,7 @@ export class ShareUserService {
       profile: (user as any).profile || {},
       status: user.status,
       emailVerified: user.emailVerified,
+      allowLeadView: Boolean(user.allowLeadView),
       createdAt: user.createdAt,
     };
   }
@@ -174,6 +175,13 @@ export class ShareUserService {
     const user = await this.userModel.findOne({ where: { uuid } });
     if (!user) throw new NotFoundException('Share User not found');
     await user.update({ status: blocked ? ShareUserStatus.BLOCKED : ShareUserStatus.ACTIVE, refreshTokenHash: blocked ? null : user.refreshTokenHash });
+    return this.safeUser(user);
+  }
+
+  async setLeadAccess(uuid: string, allowLeadView: boolean) {
+    const user = await this.userModel.findOne({ where: { uuid } });
+    if (!user) throw new NotFoundException('Share User not found');
+    await user.update({ allowLeadView: Boolean(allowLeadView) } as any);
     return this.safeUser(user);
   }
 

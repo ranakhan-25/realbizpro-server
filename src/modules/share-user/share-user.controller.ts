@@ -65,6 +65,10 @@ export class ShareUserController {
   @ApiBearerAuth() @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard) @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
   @Patch(':uuid/unblock') unblock(@Param('uuid', ParseUUIDPipe) uuid: string) { return this.service.setBlocked(uuid, false); }
   @ApiBearerAuth() @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard) @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Patch(':uuid/lead-access') setLeadAccess(@Param('uuid', ParseUUIDPipe) uuid: string, @Body('allowLeadView') allowLeadView: boolean) {
+    return this.service.setLeadAccess(uuid, Boolean(allowLeadView));
+  }
+  @ApiBearerAuth() @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard) @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
   @Delete(':uuid') softDelete(@Param('uuid', ParseUUIDPipe) uuid: string) { return this.service.softDelete(uuid); }
   @ApiBearerAuth() @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard) @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
   @Post(':uuid/restore') restore(@Param('uuid', ParseUUIDPipe) uuid: string) { return this.service.restoreUser(uuid); }

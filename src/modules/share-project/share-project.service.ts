@@ -170,7 +170,7 @@ export class ShareProjectService implements OnModuleInit {
 
   private async getShareUserIdentity(userId: number) {
     const user = await this.shareUserModel.findByPk(userId, {
-      attributes: ['id', 'uuid', 'name', 'email', 'phone'],
+      attributes: ['id', 'uuid', 'name', 'email', 'phone', 'allowLeadView'],
     });
     const email = user?.email?.trim().toLowerCase() || null;
     return { user, email };
@@ -2217,7 +2217,7 @@ export class ShareProjectService implements OnModuleInit {
   }
 
   async ownerAllInterestedLeads(ownerId: number) {
-    const { email } = await this.getShareUserIdentity(ownerId);
+    const { user, email } = await this.getShareUserIdentity(ownerId);
     const ownerWhere = this.ownerProjectWhere(ownerId, email);
 
     const allOwnedProjects = await this.projectModel.findAll({
@@ -2225,9 +2225,14 @@ export class ShareProjectService implements OnModuleInit {
       attributes: ['uuid', 'name', 'code', 'location', 'allowOwnerLeadView'],
     });
 
-    const permittedProjects = allOwnedProjects.filter((p) => Boolean(p.allowOwnerLeadView));
+    const hasSellerWideAccess = Boolean(user?.allowLeadView);
+    const permittedProjects = hasSellerWideAccess
+      ? allOwnedProjects
+      : allOwnedProjects.filter((p) => Boolean(p.allowOwnerLeadView));
+
     if (!permittedProjects.length) {
       return {
+        hasSellerWideAccess,
         permittedProjectCount: 0,
         totalProjectCount: allOwnedProjects.length,
         leads: [],
@@ -2237,7 +2242,7 @@ export class ShareProjectService implements OnModuleInit {
     const permittedUuids = permittedProjects.map((p) => p.uuid);
     const projectMap = new Map(permittedProjects.map((p) => [p.uuid, p]));
 
-    const [views, favorites] = await Promise.all([
+    const [views, favorites, compares, investments] = await Promise.all([
       this.viewModel.findAll({
         where: { projectId: { [Op.in]: permittedUuids } },
         order: [['viewedAt', 'DESC']],
@@ -2247,7 +2252,26 @@ export class ShareProjectService implements OnModuleInit {
         where: { projectId: { [Op.in]: permittedUuids } },
         order: [['createdAt', 'DESC']],
       }),
+      this.compareModel.findAll({
+        where: { projectId: { [Op.in]: permittedUuids } },
+        include: [{ model: ShareUser, attributes: ['id', 'name', 'email', 'phone'], required: false }],
+        order: [['createdAt', 'DESC']],
+      }),
+      this.investmentModel.findAll({
+        where: { projectId: { [Op.in]: permittedUuids } },
+        include: [{ model: ShareUser, attributes: ['id', 'name', 'email', 'phone'], required: false }],
+        order: [['createdAt', 'DESC']],
+      }),
     ]);
+
+    type ProjectInvestmentSummary = {
+      uuid: string;
+      code: string;
+      quantity: number;
+      totalAmount: string;
+      status: string;
+      createdAt: Date;
+    };
 
     type ProjectLeadDetail = {
       projectUuid: string;
@@ -2257,8 +2281,11 @@ export class ShareProjectService implements OnModuleInit {
       viewCount: number;
       isFavorited: boolean;
       favoritedAt: Date | null;
+      isCompared: boolean;
+      comparedAt: Date | null;
       lastViewedAt: Date | null;
       timestamps: { viewedAt: Date; ipAddress: string | null }[];
+      investments: ProjectInvestmentSummary[];
     };
 
     type BuyerLead = {
@@ -2268,6 +2295,8 @@ export class ShareProjectService implements OnModuleInit {
       buyerPhone: string;
       totalViews: number;
       totalFavorites: number;
+      totalCompares: number;
+      totalInvestments: number;
       totalProjectsCount: number;
       lastActivityAt: Date;
       projectsMap: Map<string, ProjectLeadDetail>;
@@ -2291,6 +2320,8 @@ export class ShareProjectService implements OnModuleInit {
           buyerPhone: phone || '',
           totalViews: 0,
           totalFavorites: 0,
+          totalCompares: 0,
+          totalInvestments: 0,
           totalProjectsCount: 0,
           lastActivityAt: activityDate || new Date(0),
           projectsMap: new Map(),
@@ -2321,8 +2352,11 @@ export class ShareProjectService implements OnModuleInit {
           viewCount: 0,
           isFavorited: false,
           favoritedAt: null,
+          isCompared: false,
+          comparedAt: null,
           lastViewedAt: null,
           timestamps: [],
+          investments: [],
         };
         b.projectsMap.set(projectUuid, pd);
       }
@@ -2362,11 +2396,59 @@ export class ShareProjectService implements OnModuleInit {
       }
     }
 
+    for (const c of compares) {
+      const key = c.userId ? `user:${c.userId}` : `cmp:${c.id}`;
+      const cmpAt = c.createdAt;
+      const b = ensureBuyer(key, c.user?.name, c.user?.email, c.user?.phone, cmpAt);
+      const pd = ensureProjectDetail(b, c.projectId);
+      if (!pd.isCompared) {
+        pd.isCompared = true;
+        pd.comparedAt = cmpAt;
+        b.totalCompares += 1;
+      }
+    }
+
+    for (const inv of investments) {
+      const key = inv.investorId
+        ? `user:${inv.investorId}`
+        : inv.investorEmail
+          ? `email:${inv.investorEmail.toLowerCase()}`
+          : `inv:${inv.uuid}`;
+      const invAt = inv.createdAt;
+      const b = ensureBuyer(
+        key,
+        inv.investorName || inv.investor?.name,
+        inv.investorEmail || inv.investor?.email,
+        inv.investorPhone || inv.investor?.phone,
+        invAt,
+      );
+      const pd = ensureProjectDetail(b, inv.projectId);
+      b.totalInvestments += 1;
+      pd.investments.push({
+        uuid: inv.uuid,
+        code: inv.code || '',
+        quantity: Number(inv.quantity || 0),
+        totalAmount: String(inv.totalAmount || '0'),
+        status: inv.status,
+        createdAt: invAt,
+      });
+    }
+
     const leads = Array.from(buyers.values())
       .map((b) => {
         const projects = Array.from(b.projectsMap.values()).sort((a, c) => {
-          const tA = a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : (a.favoritedAt ? new Date(a.favoritedAt).getTime() : 0);
-          const tC = c.lastViewedAt ? new Date(c.lastViewedAt).getTime() : (c.favoritedAt ? new Date(c.favoritedAt).getTime() : 0);
+          const tA = Math.max(
+            a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : 0,
+            a.favoritedAt ? new Date(a.favoritedAt).getTime() : 0,
+            a.comparedAt ? new Date(a.comparedAt).getTime() : 0,
+            a.investments[0]?.createdAt ? new Date(a.investments[0].createdAt).getTime() : 0,
+          );
+          const tC = Math.max(
+            c.lastViewedAt ? new Date(c.lastViewedAt).getTime() : 0,
+            c.favoritedAt ? new Date(c.favoritedAt).getTime() : 0,
+            c.comparedAt ? new Date(c.comparedAt).getTime() : 0,
+            c.investments[0]?.createdAt ? new Date(c.investments[0].createdAt).getTime() : 0,
+          );
           return tC - tA;
         });
         return {
@@ -2376,6 +2458,8 @@ export class ShareProjectService implements OnModuleInit {
           buyerPhone: b.buyerPhone,
           totalViews: b.totalViews,
           totalFavorites: b.totalFavorites,
+          totalCompares: b.totalCompares,
+          totalInvestments: b.totalInvestments,
           totalProjectsCount: projects.length,
           lastActivityAt: b.lastActivityAt,
           projects,
@@ -2384,6 +2468,7 @@ export class ShareProjectService implements OnModuleInit {
       .sort((a, b) => new Date(b.lastActivityAt).getTime() - new Date(a.lastActivityAt).getTime());
 
     return {
+      hasSellerWideAccess,
       permittedProjectCount: permittedProjects.length,
       totalProjectCount: allOwnedProjects.length,
       leads,

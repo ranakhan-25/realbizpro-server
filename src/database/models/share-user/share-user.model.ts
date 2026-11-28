@@ -75,4 +75,7 @@ export class ShareUser extends BaseModel<ShareUserAttributes, ShareUserCreationA
 
   @Column({ type: DataType.DATE, allowNull: true, field: 'last_login_at' })
   declare lastLoginAt?: Date;
+
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: 'allow_lead_view' })
+  declare allowLeadView: boolean;
 }
