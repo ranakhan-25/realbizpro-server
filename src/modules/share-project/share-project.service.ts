@@ -2254,12 +2254,12 @@ export class ShareProjectService implements OnModuleInit {
       }),
       this.compareModel.findAll({
         where: { projectId: { [Op.in]: permittedUuids } },
-        include: [{ model: ShareUser, attributes: ['id', 'name', 'email', 'phone'], required: false }],
+        include: [{ model: this.shareUserModel, attributes: ['id', 'name', 'email', 'phone'], required: false }],
         order: [['createdAt', 'DESC']],
       }),
       this.investmentModel.findAll({
         where: { projectId: { [Op.in]: permittedUuids } },
-        include: [{ model: ShareUser, attributes: ['id', 'name', 'email', 'phone'], required: false }],
+        include: [{ model: this.shareUserModel, attributes: ['id', 'name', 'email', 'phone'], required: false }],
         order: [['createdAt', 'DESC']],
       }),
     ]);
