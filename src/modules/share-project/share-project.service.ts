@@ -2215,4 +2215,178 @@ export class ShareProjectService implements OnModuleInit {
       })),
     };
   }
+
+  async ownerAllInterestedLeads(ownerId: number) {
+    const { email } = await this.getShareUserIdentity(ownerId);
+    const ownerWhere = this.ownerProjectWhere(ownerId, email);
+
+    const allOwnedProjects = await this.projectModel.findAll({
+      where: ownerWhere,
+      attributes: ['uuid', 'name', 'code', 'location', 'allowOwnerLeadView'],
+    });
+
+    const permittedProjects = allOwnedProjects.filter((p) => Boolean(p.allowOwnerLeadView));
+    if (!permittedProjects.length) {
+      return {
+        permittedProjectCount: 0,
+        totalProjectCount: allOwnedProjects.length,
+        leads: [],
+      };
+    }
+
+    const permittedUuids = permittedProjects.map((p) => p.uuid);
+    const projectMap = new Map(permittedProjects.map((p) => [p.uuid, p]));
+
+    const [views, favorites] = await Promise.all([
+      this.viewModel.findAll({
+        where: { projectId: { [Op.in]: permittedUuids } },
+        order: [['viewedAt', 'DESC']],
+        limit: 3000,
+      }),
+      this.favoriteModel.findAll({
+        where: { projectId: { [Op.in]: permittedUuids } },
+        order: [['createdAt', 'DESC']],
+      }),
+    ]);
+
+    type ProjectLeadDetail = {
+      projectUuid: string;
+      projectName: string;
+      projectCode: string;
+      projectLocation: string;
+      viewCount: number;
+      isFavorited: boolean;
+      favoritedAt: Date | null;
+      lastViewedAt: Date | null;
+      timestamps: { viewedAt: Date; ipAddress: string | null }[];
+    };
+
+    type BuyerLead = {
+      buyerKey: string;
+      buyerName: string;
+      buyerEmail: string;
+      buyerPhone: string;
+      totalViews: number;
+      totalFavorites: number;
+      totalProjectsCount: number;
+      lastActivityAt: Date;
+      projectsMap: Map<string, ProjectLeadDetail>;
+    };
+
+    const buyers = new Map<string, BuyerLead>();
+
+    const ensureBuyer = (
+      key: string,
+      name?: string | null,
+      bEmail?: string | null,
+      phone?: string | null,
+      activityDate?: Date,
+    ) => {
+      let b = buyers.get(key);
+      if (!b) {
+        b = {
+          buyerKey: key,
+          buyerName: name || 'Guest Buyer',
+          buyerEmail: bEmail || '',
+          buyerPhone: phone || '',
+          totalViews: 0,
+          totalFavorites: 0,
+          totalProjectsCount: 0,
+          lastActivityAt: activityDate || new Date(0),
+          projectsMap: new Map(),
+        };
+        buyers.set(key, b);
+      } else {
+        if ((!b.buyerName || b.buyerName === 'Guest Buyer' || b.buyerName === 'Buyer') && name) {
+          b.buyerName = name;
+        }
+        if (!b.buyerEmail && bEmail) b.buyerEmail = bEmail;
+        if (!b.buyerPhone && phone) b.buyerPhone = phone;
+        if (activityDate && new Date(activityDate) > new Date(b.lastActivityAt)) {
+          b.lastActivityAt = activityDate;
+        }
+      }
+      return b;
+    };
+
+    const ensureProjectDetail = (b: BuyerLead, projectUuid: string): ProjectLeadDetail => {
+      let pd = b.projectsMap.get(projectUuid);
+      if (!pd) {
+        const p = projectMap.get(projectUuid);
+        pd = {
+          projectUuid,
+          projectName: p?.name || 'Unknown Project',
+          projectCode: p?.code || '',
+          projectLocation: p?.location || '',
+          viewCount: 0,
+          isFavorited: false,
+          favoritedAt: null,
+          lastViewedAt: null,
+          timestamps: [],
+        };
+        b.projectsMap.set(projectUuid, pd);
+      }
+      return pd;
+    };
+
+    for (const v of views) {
+      const key = v.viewerId
+        ? `user:${v.viewerId}`
+        : v.viewerEmail
+          ? `email:${v.viewerEmail.toLowerCase()}`
+          : v.visitorKey || 'guest';
+      const viewedAt = v.viewedAt || v.createdAt;
+      const b = ensureBuyer(key, v.viewerName, v.viewerEmail, v.viewerPhone, viewedAt);
+      const pd = ensureProjectDetail(b, v.projectId);
+      b.totalViews += 1;
+      pd.viewCount += 1;
+      if (!pd.lastViewedAt || new Date(viewedAt) > new Date(pd.lastViewedAt)) {
+        pd.lastViewedAt = viewedAt;
+      }
+      pd.timestamps.push({ viewedAt, ipAddress: v.ipAddress || null });
+    }
+
+    for (const f of favorites) {
+      const key = f.userId
+        ? `user:${f.userId}`
+        : f.userEmail
+          ? `email:${f.userEmail.toLowerCase()}`
+          : `fav:${f.uuid}`;
+      const favAt = f.createdAt;
+      const b = ensureBuyer(key, f.userName, f.userEmail, f.userPhone, favAt);
+      const pd = ensureProjectDetail(b, f.projectId);
+      if (!pd.isFavorited) {
+        pd.isFavorited = true;
+        pd.favoritedAt = favAt;
+        b.totalFavorites += 1;
+      }
+    }
+
+    const leads = Array.from(buyers.values())
+      .map((b) => {
+        const projects = Array.from(b.projectsMap.values()).sort((a, c) => {
+          const tA = a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : (a.favoritedAt ? new Date(a.favoritedAt).getTime() : 0);
+          const tC = c.lastViewedAt ? new Date(c.lastViewedAt).getTime() : (c.favoritedAt ? new Date(c.favoritedAt).getTime() : 0);
+          return tC - tA;
+        });
+        return {
+          buyerKey: b.buyerKey,
+          buyerName: b.buyerName,
+          buyerEmail: b.buyerEmail,
+          buyerPhone: b.buyerPhone,
+          totalViews: b.totalViews,
+          totalFavorites: b.totalFavorites,
+          totalProjectsCount: projects.length,
+          lastActivityAt: b.lastActivityAt,
+          projects,
+        };
+      })
+      .sort((a, b) => new Date(b.lastActivityAt).getTime() - new Date(a.lastActivityAt).getTime());
+
+    return {
+      permittedProjectCount: permittedProjects.length,
+      totalProjectCount: allOwnedProjects.length,
+      leads,
+    };
+  }
 }

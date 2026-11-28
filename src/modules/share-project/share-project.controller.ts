@@ -841,6 +841,13 @@ export class ShareProjectController {
 
   @ApiBearerAuth()
   @UseGuards(ShareUserAuthGuard)
+  @Get('user/interested-leads')
+  ownerAllInterestedLeads(@Req() req: any) {
+    return this.service.ownerAllInterestedLeads(req.user.id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
   @Get('user/projects/:uuid/interested-leads')
   ownerInterestedLeads(
     @Req() req: any,
