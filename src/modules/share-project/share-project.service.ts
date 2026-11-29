@@ -2642,9 +2642,18 @@ export class ShareProjectService implements OnModuleInit {
         ],
       },
       attributes: this.lightweightProjectAttributes(),
-      include: [{ model: this.categoryModel, attributes: ['id', 'name', 'code'] }],
       order: [['publishedAt', 'DESC'], ['createdAt', 'DESC']],
     });
+
+    const catIds = Array.from(new Set(projects.map((p) => p.categoryId).filter(Boolean)));
+    const cats = catIds.length
+      ? await this.categoryModel.findAll({
+          where: { id: { [Op.in]: catIds } },
+          attributes: ['id', 'name', 'code'],
+          raw: true,
+        })
+      : [];
+    const catMap = new Map(cats.map((c: any) => [Number(c.id), c]));
 
     const [followerCountRow] = (await this.sequelize.query(
       `SELECT COUNT(*)::int AS cnt FROM share_org_follows WHERE organization_owner_id = :ownerId`,
@@ -2682,6 +2691,7 @@ export class ShareProjectService implements OnModuleInit {
       publishedCount: projects.length,
       projects: projects.map((proj) => {
         const j = proj.toJSON() as any;
+        j.category = catMap.get(Number(proj.categoryId)) || null;
         if (typeof j.thumbnailUrl === 'string' && j.thumbnailUrl.startsWith('data:image')) {
           j.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${j.uuid}/thumbnail`;
         }
