@@ -155,6 +155,7 @@ export class ShareProjectService implements OnModuleInit {
   private publicListCache = new Map<string, { data: any; expiry: number }>();
   private categoryListCache = new Map<string, { data: any; expiry: number }>();
   private topOrgsCache: { data: any[]; expiry: number } | null = null;
+  private orgChannelCache = new Map<number, { data: any; expiry: number }>();
   private validCategoryCache = new Map<number, number>();
 
   public clearPublicCache() {
@@ -162,6 +163,7 @@ export class ShareProjectService implements OnModuleInit {
     this.publicListCache.clear();
     this.categoryListCache.clear();
     this.topOrgsCache = null;
+    this.orgChannelCache.clear();
   }
 
   private generateCode(prefix: string, name: string) {
@@ -2705,10 +2707,45 @@ export class ShareProjectService implements OnModuleInit {
   }
 
   async publicOrganizationChannel(ownerId: number, viewerUserId?: number) {
+    const now = Date.now();
+    const cached = this.orgChannelCache.get(ownerId);
+    if (cached && cached.expiry > now) {
+      if (!viewerUserId) return cached.data;
+      const [followRow] = (await this.sequelize.query(
+        `SELECT bell_enabled FROM share_org_follows WHERE organization_owner_id = :ownerId AND follower_user_id = :viewerUserId LIMIT 1`,
+        { replacements: { ownerId, viewerUserId }, type: 'SELECT' as any },
+      )) as any[];
+      return {
+        ...cached.data,
+        isFollowing: Boolean(followRow),
+        bellEnabled: Boolean(followRow?.bell_enabled),
+      };
+    }
+
     const [user, projects, followerCountRows, followRows] = await Promise.all([
       this.shareUserModel.findByPk(ownerId, {
-        attributes: ['id', 'uuid', 'name', 'email', 'phone', 'profile', 'orgLogoUrl', 'orgCoverUrl'],
-      }),
+        attributes: [
+          'id',
+          'uuid',
+          'name',
+          'email',
+          'phone',
+          'profile',
+          [
+            Sequelize.literal(
+              `CASE WHEN org_logo_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/organizations/' || id || '/logo' ELSE COALESCE(NULLIF(org_logo_url, ''), '/image/logo.jpeg') END`,
+            ),
+            'orgLogoUrl',
+          ],
+          [
+            Sequelize.literal(
+              `CASE WHEN org_cover_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/organizations/' || id || '/cover' ELSE COALESCE(NULLIF(org_cover_url, ''), '') END`,
+            ),
+            'orgCoverUrl',
+          ],
+        ],
+        raw: true,
+      }) as Promise<any>,
       this.projectModel.findAll({
         where: {
           ownerId,
@@ -2752,16 +2789,10 @@ export class ShareProjectService implements OnModuleInit {
 
     const p = (user.profile as Record<string, any>) || {};
     const firstOrgProject = projects[0];
-    const logoUrl =
-      typeof user.orgLogoUrl === 'string' && user.orgLogoUrl.startsWith('data:image')
-        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/logo`
-        : user.orgLogoUrl || '/image/logo.jpeg';
-    const coverUrl =
-      typeof user.orgCoverUrl === 'string' && user.orgCoverUrl.startsWith('data:image')
-        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/cover`
-        : user.orgCoverUrl || '';
+    const logoUrl = user.orgLogoUrl || '/image/logo.jpeg';
+    const coverUrl = user.orgCoverUrl || '';
 
-    return {
+    const basePayload = {
       ownerId: Number(user.id),
       ownerUuid: user.uuid,
       organizationName: firstOrgProject?.companyName || p.companyName || user.name || 'Organization',
@@ -2772,8 +2803,8 @@ export class ShareProjectService implements OnModuleInit {
       logoUrl,
       coverUrl,
       followerCount: Number(followerCountRow?.cnt || 0),
-      isFollowing,
-      bellEnabled,
+      isFollowing: false,
+      bellEnabled: false,
       publishedCount: projects.length,
       projects: projects.map((proj) => {
         const j = proj.toJSON() as any;
@@ -2783,6 +2814,12 @@ export class ShareProjectService implements OnModuleInit {
         }
         return j;
       }),
+    };
+    this.orgChannelCache.set(ownerId, { data: basePayload, expiry: now + 15_000 });
+    return {
+      ...basePayload,
+      isFollowing,
+      bellEnabled,
     };
   }
 
