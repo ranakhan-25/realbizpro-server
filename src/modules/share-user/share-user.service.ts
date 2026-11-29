@@ -45,6 +45,16 @@ export class ShareUserService {
 
   private safeUser(user: ShareUser) {
     const role = user.email === 'owner@shareproject.com' ? ShareUserRole.OWNER : user.role;
+    const rawLogo = user.orgLogoUrl || null;
+    const rawCover = user.orgCoverUrl || null;
+    const orgLogoUrl =
+      typeof rawLogo === 'string' && rawLogo.startsWith('data:image')
+        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/logo`
+        : rawLogo;
+    const orgCoverUrl =
+      typeof rawCover === 'string' && rawCover.startsWith('data:image')
+        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/cover`
+        : rawCover;
     return {
       id: user.id,
       uuid: user.uuid,
@@ -57,8 +67,8 @@ export class ShareUserService {
       status: user.status,
       emailVerified: user.emailVerified,
       allowLeadView: Boolean(user.allowLeadView),
-      orgLogoUrl: user.orgLogoUrl || null,
-      orgCoverUrl: user.orgCoverUrl || null,
+      orgLogoUrl,
+      orgCoverUrl,
       createdAt: user.createdAt,
     };
   }
@@ -88,19 +98,39 @@ export class ShareUserService {
 
   async login(dto: LoginShareUserDto) {
     const identifier = (dto.email || '').trim();
+    const where = identifier.includes('@')
+      ? { email: identifier }
+      : {
+          [Op.or]: [
+            { email: identifier },
+            { name: identifier },
+            ...(identifier ? [{ phone: identifier }] : []),
+          ],
+        };
     const user = await this.userModel.findOne({
-      where: {
-        [Op.or]: [
-          { email: identifier },
-          { name: identifier },
-          ...(identifier ? [{ phone: identifier }] : []),
-        ],
-      },
+      where,
+      attributes: [
+        'id',
+        'uuid',
+        'name',
+        'email',
+        'phone',
+        'passwordHash',
+        'role',
+        'userType',
+        'profile',
+        'status',
+        'emailVerified',
+        'allowLeadView',
+        'orgLogoUrl',
+        'orgCoverUrl',
+        'createdAt',
+      ],
     });
     if (!user || user.status === ShareUserStatus.BLOCKED) throw new UnauthorizedException('Invalid credentials');
     if (!(await argon2.verify(user.passwordHash, dto.password))) throw new UnauthorizedException('Invalid credentials');
     if (user.email === 'owner@shareproject.com' && user.role !== ShareUserRole.OWNER) {
-      await user.update({ role: ShareUserRole.OWNER });
+      await this.userModel.update({ role: ShareUserRole.OWNER }, { where: { id: user.id } });
       user.role = ShareUserRole.OWNER;
     }
     return this.tokens(user);

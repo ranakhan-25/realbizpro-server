@@ -154,11 +154,14 @@ export class ShareProjectService implements OnModuleInit {
   private publicProjectCache = new Map<string, { data: any; expiry: number }>();
   private publicListCache = new Map<string, { data: any; expiry: number }>();
   private categoryListCache = new Map<string, { data: any; expiry: number }>();
+  private topOrgsCache: { data: any[]; expiry: number } | null = null;
+  private validCategoryCache = new Map<number, number>();
 
   public clearPublicCache() {
     this.publicProjectCache.clear();
     this.publicListCache.clear();
     this.categoryListCache.clear();
+    this.topOrgsCache = null;
   }
 
   private generateCode(prefix: string, name: string) {
@@ -203,8 +206,12 @@ export class ShareProjectService implements OnModuleInit {
   }
 
   private async ensureCategory(categoryId: number) {
-    const category = await this.categoryModel.findByPk(categoryId);
+    const now = Date.now();
+    const cachedExpiry = this.validCategoryCache.get(categoryId);
+    if (cachedExpiry && cachedExpiry > now) return;
+    const category = await this.categoryModel.findByPk(categoryId, { attributes: ['id'], raw: true });
     if (!category) throw new BadRequestException('Project category does not exist');
+    this.validCategoryCache.set(categoryId, now + 60_000);
   }
 
   private async ownProject(uuid: string, ownerId: number) {
@@ -216,25 +223,46 @@ export class ShareProjectService implements OnModuleInit {
     return project;
   }
 
-  private async syncAssets(projectUuid: string, dto: CreateShareProjectDto | UpdateShareProjectDto, transaction: Transaction) {
-    await this.imageModel.destroy({ where: { projectId: projectUuid }, transaction });
-    await this.documentModel.destroy({ where: { projectId: projectUuid }, transaction });
+  private async syncAssets(
+    projectUuid: string,
+    dto: CreateShareProjectDto | UpdateShareProjectDto,
+    transaction: Transaction,
+    skipDestroy = false,
+  ) {
+    if (!skipDestroy) {
+      await Promise.all([
+        this.imageModel.destroy({ where: { projectId: projectUuid }, transaction }),
+        this.documentModel.destroy({ where: { projectId: projectUuid }, transaction }),
+      ]);
+    }
+    const writes: Promise<any>[] = [];
     if (dto.images?.length) {
-      await this.imageModel.bulkCreate(dto.images.map((image, index) => ({
-        projectId: projectUuid,
-        url: image.url,
-        altText: image.altText || image.title,
-        sortOrder: image.sortOrder ?? index,
-      })) as any, { transaction });
+      writes.push(
+        this.imageModel.bulkCreate(
+          dto.images.map((image, index) => ({
+            projectId: projectUuid,
+            url: image.url,
+            altText: image.altText || image.title,
+            sortOrder: image.sortOrder ?? index,
+          })) as any,
+          { transaction },
+        ),
+      );
     }
     if (dto.documents?.length) {
-      await this.documentModel.bulkCreate(dto.documents.map((document) => ({
-        projectId: projectUuid,
-        title: document.title || 'Project Document',
-        url: document.url,
-        fileType: document.fileType,
-      })) as any, { transaction });
+      writes.push(
+        this.documentModel.bulkCreate(
+          dto.documents.map((document) => ({
+            projectId: projectUuid,
+            title: document.title || 'Project Document',
+            url: document.url,
+            fileType: document.fileType,
+          })) as any,
+          { transaction },
+        ),
+      );
     }
+    if (writes.length) await Promise.all(writes);
   }
 
   private projectIncludes() {
@@ -242,8 +270,10 @@ export class ShareProjectService implements OnModuleInit {
   }
 
   async create(ownerId: number, dto: CreateShareProjectDto) {
-    await this.ensureCategory(dto.categoryId);
-    const { user, email } = await this.getShareUserIdentity(ownerId);
+    const [, { user, email }] = await Promise.all([
+      this.ensureCategory(dto.categoryId),
+      this.getShareUserIdentity(ownerId),
+    ]);
     const transaction = await this.sequelize.transaction();
     let project: ShareProject;
     try {
@@ -293,11 +323,20 @@ export class ShareProjectService implements OnModuleInit {
         endDate: dto.endDate,
         status: ShareProjectStatus.DRAFT,
       } as any, { transaction });
-      await this.syncAssets(project.uuid, dto, transaction);
-      await this.historyModel.create({ projectId: project.uuid, fromStatus: ShareProjectStatus.DRAFT, toStatus: ShareProjectStatus.DRAFT, changedBy: ownerId, note: 'Draft created' }, { transaction });
+      await Promise.all([
+        this.syncAssets(project.uuid, dto, transaction, true),
+        this.historyModel.create(
+          { projectId: project.uuid, fromStatus: ShareProjectStatus.DRAFT, toStatus: ShareProjectStatus.DRAFT, changedBy: ownerId, note: 'Draft created' },
+          { transaction },
+        ),
+      ]);
       await transaction.commit();
       this.clearPublicCache();
-      return project.toJSON();
+      const json = project.toJSON() as any;
+      if (typeof json.thumbnailUrl === 'string' && json.thumbnailUrl.startsWith('data:image')) {
+        json.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${json.uuid}/thumbnail`;
+      }
+      return json;
     } catch (error) {
       await transaction.rollback();
       throw error;
@@ -2598,7 +2637,31 @@ export class ShareProjectService implements OnModuleInit {
     return { exists: Boolean(found), role: found?.role || null };
   }
 
+  async getOrganizationImageBuffer(ownerId: number, kind: 'logo' | 'cover') {
+    const col = kind === 'logo' ? 'orgLogoUrl' : 'orgCoverUrl';
+    const user = await this.shareUserModel.findByPk(ownerId, {
+      attributes: [col],
+      raw: true,
+    });
+    const raw = (user as any)?.[col] as string | undefined;
+    if (!raw) return { buffer: null, contentType: null, redirectUrl: null };
+    if (raw.startsWith('data:image')) {
+      const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) return { buffer: null, contentType: null, redirectUrl: null };
+      return {
+        buffer: Buffer.from(match[2], 'base64'),
+        contentType: match[1],
+        redirectUrl: null,
+      };
+    }
+    return { buffer: null, contentType: null, redirectUrl: raw };
+  }
+
   async publicTopOrganizations() {
+    const now = Date.now();
+    if (this.topOrgsCache && this.topOrgsCache.expiry > now) {
+      return this.topOrgsCache.data;
+    }
     const rows = (await this.sequelize.query(
       `
       SELECT
@@ -2608,12 +2671,25 @@ export class ShareProjectService implements OnModuleInit {
         COALESCE(NULLIF(MAX(p.website_url), ''), MAX(u.profile->>'website'), '') AS "websiteUrl",
         COALESCE(NULLIF(MAX(p.social_link), ''), MAX(u.profile->>'facebookPage'), '') AS "socialLink",
         COALESCE(NULLIF(MAX(p.office_address), ''), MAX(u.profile->>'officeAddress'), '') AS "officeAddress",
-        COALESCE(NULLIF(MAX(u.org_logo_url), ''), '/image/logo.jpeg') AS "logoUrl",
-        COALESCE(NULLIF(MAX(u.org_cover_url), ''), '') AS "coverUrl",
+        CASE
+          WHEN MAX(u.org_logo_url) LIKE 'data:image%'
+            THEN '/realbizpro/api/v1/share-project/public/organizations/' || p.owner_id || '/logo'
+          ELSE COALESCE(NULLIF(MAX(u.org_logo_url), ''), '/image/logo.jpeg')
+        END AS "logoUrl",
+        CASE
+          WHEN MAX(u.org_cover_url) LIKE 'data:image%'
+            THEN '/realbizpro/api/v1/share-project/public/organizations/' || p.owner_id || '/cover'
+          ELSE COALESCE(NULLIF(MAX(u.org_cover_url), ''), '')
+        END AS "coverUrl",
         COUNT(p.id)::int AS "publishedCount",
-        COALESCE((SELECT COUNT(*)::int FROM share_org_follows f WHERE f.organization_owner_id = p.owner_id), 0) AS "followerCount"
+        COALESCE(MAX(f.cnt), 0)::int AS "followerCount"
       FROM share_projects p
       LEFT JOIN share_users u ON u.id = p.owner_id
+      LEFT JOIN (
+        SELECT organization_owner_id, COUNT(*)::int AS cnt
+        FROM share_org_follows
+        GROUP BY organization_owner_id
+      ) f ON f.organization_owner_id = p.owner_id
       WHERE p.deleted_at IS NULL
         AND p.status = 'published'
         AND LOWER(COALESCE(p.user_type, '')) IN ('organization', 'organisation')
@@ -2623,27 +2699,41 @@ export class ShareProjectService implements OnModuleInit {
       `,
       { type: 'SELECT' as any },
     )) as any[];
-    return rows || [];
+    const result = rows || [];
+    this.topOrgsCache = { data: result, expiry: now + 15_000 };
+    return result;
   }
 
   async publicOrganizationChannel(ownerId: number, viewerUserId?: number) {
-    const user = await this.shareUserModel.findByPk(ownerId, {
-      attributes: ['id', 'uuid', 'name', 'email', 'phone', 'profile', 'orgLogoUrl', 'orgCoverUrl'],
-    });
-    if (!user) throw new NotFoundException('Organization not found');
+    const [user, projects, followerCountRows, followRows] = await Promise.all([
+      this.shareUserModel.findByPk(ownerId, {
+        attributes: ['id', 'uuid', 'name', 'email', 'phone', 'profile', 'orgLogoUrl', 'orgCoverUrl'],
+      }),
+      this.projectModel.findAll({
+        where: {
+          ownerId,
+          status: ShareProjectStatus.PUBLISHED,
+          [Op.or]: [
+            Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('user_type')), 'organization'),
+            Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('user_type')), 'organisation'),
+          ],
+        },
+        attributes: this.lightweightProjectAttributes(),
+        order: [['publishedAt', 'DESC'], ['createdAt', 'DESC']],
+      }),
+      this.sequelize.query(
+        `SELECT COUNT(*)::int AS cnt FROM share_org_follows WHERE organization_owner_id = :ownerId`,
+        { replacements: { ownerId }, type: 'SELECT' as any },
+      ) as Promise<any[]>,
+      viewerUserId
+        ? (this.sequelize.query(
+            `SELECT bell_enabled FROM share_org_follows WHERE organization_owner_id = :ownerId AND follower_user_id = :viewerUserId LIMIT 1`,
+            { replacements: { ownerId, viewerUserId }, type: 'SELECT' as any },
+          ) as Promise<any[]>)
+        : Promise.resolve([]),
+    ]);
 
-    const projects = await this.projectModel.findAll({
-      where: {
-        ownerId,
-        status: ShareProjectStatus.PUBLISHED,
-        [Op.or]: [
-          Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('user_type')), 'organization'),
-          Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('user_type')), 'organisation'),
-        ],
-      },
-      attributes: this.lightweightProjectAttributes(),
-      order: [['publishedAt', 'DESC'], ['createdAt', 'DESC']],
-    });
+    if (!user) throw new NotFoundException('Organization not found');
 
     const catIds = Array.from(new Set(projects.map((p) => p.categoryId).filter(Boolean)));
     const cats = catIds.length
@@ -2655,26 +2745,22 @@ export class ShareProjectService implements OnModuleInit {
       : [];
     const catMap = new Map(cats.map((c: any) => [Number(c.id), c]));
 
-    const [followerCountRow] = (await this.sequelize.query(
-      `SELECT COUNT(*)::int AS cnt FROM share_org_follows WHERE organization_owner_id = :ownerId`,
-      { replacements: { ownerId }, type: 'SELECT' as any },
-    )) as any[];
-
-    let isFollowing = false;
-    let bellEnabled = false;
-    if (viewerUserId) {
-      const [followRow] = (await this.sequelize.query(
-        `SELECT bell_enabled FROM share_org_follows WHERE organization_owner_id = :ownerId AND follower_user_id = :viewerUserId LIMIT 1`,
-        { replacements: { ownerId, viewerUserId }, type: 'SELECT' as any },
-      )) as any[];
-      if (followRow) {
-        isFollowing = true;
-        bellEnabled = Boolean(followRow.bell_enabled);
-      }
-    }
+    const followerCountRow = followerCountRows?.[0];
+    const followRow = followRows?.[0];
+    const isFollowing = Boolean(followRow);
+    const bellEnabled = Boolean(followRow?.bell_enabled);
 
     const p = (user.profile as Record<string, any>) || {};
     const firstOrgProject = projects[0];
+    const logoUrl =
+      typeof user.orgLogoUrl === 'string' && user.orgLogoUrl.startsWith('data:image')
+        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/logo`
+        : user.orgLogoUrl || '/image/logo.jpeg';
+    const coverUrl =
+      typeof user.orgCoverUrl === 'string' && user.orgCoverUrl.startsWith('data:image')
+        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/cover`
+        : user.orgCoverUrl || '';
+
     return {
       ownerId: Number(user.id),
       ownerUuid: user.uuid,
@@ -2683,8 +2769,8 @@ export class ShareProjectService implements OnModuleInit {
       websiteUrl: firstOrgProject?.websiteUrl || p.website || '',
       socialLink: firstOrgProject?.socialLink || p.facebookPage || '',
       officeAddress: firstOrgProject?.officeAddress || p.officeAddress || '',
-      logoUrl: user.orgLogoUrl || '/image/logo.jpeg',
-      coverUrl: user.orgCoverUrl || '',
+      logoUrl,
+      coverUrl,
       followerCount: Number(followerCountRow?.cnt || 0),
       isFollowing,
       bellEnabled,
