@@ -12,6 +12,10 @@ export class ShareProjectCategory extends BaseModel<ShareProjectCategoryAttribut
   declare name: string;
   @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: true })
   declare isActive: boolean;
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'cover_image_url' })
+  declare coverImageUrl?: string;
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'default_image_url' })
+  declare defaultImageUrl?: string;
   @HasMany(() => ShareProject, { foreignKey: 'categoryId', sourceKey: 'id' })
   declare projects?: ShareProject[];
 }

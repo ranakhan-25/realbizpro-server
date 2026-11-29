@@ -112,12 +112,16 @@ export class CreateShareProjectCategoryDto {
   @ApiProperty() @IsString() @IsNotEmpty() code: string;
   @ApiProperty() @IsString() @IsNotEmpty() name: string;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isActive?: boolean;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() coverImageUrl?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() defaultImageUrl?: string;
 }
 
 export class UpdateShareProjectCategoryDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() code?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() name?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() isActive?: boolean;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() coverImageUrl?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() defaultImageUrl?: string;
 }
 
 export class RecordProjectViewDto {
