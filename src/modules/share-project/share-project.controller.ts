@@ -1005,4 +1005,29 @@ export class ShareProjectController {
   markAllNotificationsRead(@Req() req: any) {
     return this.service.markAllNotificationsRead(req.user.id);
   }
+
+  @Public()
+  @Get('public/site-settings')
+  publicSiteSettings() {
+    return this.service.getPublicSiteSettings();
+  }
+
+  @Public()
+  @Get('public/site-settings/hero-image')
+  async publicHeroImage(@Res() res: any) {
+    const result = await this.service.getHeroImageBuffer();
+    if (result.redirectUrl) return res.redirect(result.redirectUrl);
+    if (!result.buffer) return res.status(404).send('Not found');
+    res.setHeader('Content-Type', result.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    return res.end(result.buffer);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Patch('admin/site-settings')
+  updateAdminSiteSettings(@Body('heroImageUrl') heroImageUrl?: string) {
+    return this.service.updateAdminSiteSettings({ heroImageUrl });
+  }
 }

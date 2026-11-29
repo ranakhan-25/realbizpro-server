@@ -156,6 +156,7 @@ export class ShareProjectService implements OnModuleInit {
   private categoryListCache = new Map<string, { data: any; expiry: number }>();
   private topOrgsCache: { data: any[]; expiry: number } | null = null;
   private orgChannelCache = new Map<number, { data: any; expiry: number }>();
+  private siteSettingsCache: { data: { heroImageUrl: string; updatedAt?: string }; expiry: number } | null = null;
   private validCategoryCache = new Map<number, number>();
 
   public clearPublicCache() {
@@ -164,6 +165,7 @@ export class ShareProjectService implements OnModuleInit {
     this.categoryListCache.clear();
     this.topOrgsCache = null;
     this.orgChannelCache.clear();
+    this.siteSettingsCache = null;
   }
 
   private generateCode(prefix: string, name: string) {
@@ -2908,6 +2910,67 @@ export class ShareProjectService implements OnModuleInit {
     )) as any[];
     const unreadCount = rows.filter((r) => !r.isRead).length;
     return { unreadCount, notifications: rows };
+  }
+
+  async getPublicSiteSettings() {
+    const now = Date.now();
+    if (this.siteSettingsCache && this.siteSettingsCache.expiry > now) {
+      return this.siteSettingsCache.data;
+    }
+    const [row] = (await this.sequelize.query(
+      `SELECT
+        CASE
+          WHEN value LIKE 'data:image%'
+            THEN '/realbizpro/api/v1/share-project/public/site-settings/hero-image?v=' || EXTRACT(EPOCH FROM updated_at)::bigint
+          ELSE COALESCE(NULLIF(value, ''), '/image/images1.jpg')
+        END AS "heroImageUrl",
+        updated_at AS "updatedAt"
+      FROM share_site_settings
+      WHERE key = 'hero_image_url'
+      LIMIT 1`,
+      { type: 'SELECT' as any },
+    )) as any[];
+    const data = {
+      heroImageUrl: row?.heroImageUrl || '/image/images1.jpg',
+      updatedAt: row?.updatedAt ? String(row.updatedAt) : undefined,
+    };
+    this.siteSettingsCache = { data, expiry: now + 30_000 };
+    return data;
+  }
+
+  async getHeroImageBuffer() {
+    const [row] = (await this.sequelize.query(
+      `SELECT value FROM share_site_settings WHERE key = 'hero_image_url' LIMIT 1`,
+      { type: 'SELECT' as any },
+    )) as any[];
+    const raw = row?.value as string | undefined;
+    if (!raw) return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
+    if (raw.startsWith('data:image')) {
+      const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) return { buffer: null, contentType: null, redirectUrl: null };
+      return {
+        buffer: Buffer.from(match[2], 'base64'),
+        contentType: match[1],
+        redirectUrl: null,
+      };
+    }
+    return { buffer: null, contentType: null, redirectUrl: raw };
+  }
+
+  async updateAdminSiteSettings(dto: { heroImageUrl?: string }) {
+    const val = (dto.heroImageUrl || '').trim();
+    if (!val) {
+      await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'hero_image_url'`);
+    } else {
+      await this.sequelize.query(
+        `INSERT INTO share_site_settings (key, value, updated_at)
+         VALUES ('hero_image_url', :val, NOW())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        { replacements: { val } },
+      );
+    }
+    this.siteSettingsCache = null;
+    return this.getPublicSiteSettings();
   }
 
   async markNotificationRead(userId: number, id: number) {
