@@ -21,6 +21,8 @@ class AdminUpdateShareUserDto {
   @IsOptional() @IsString() name?: string;
   @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsString() @MinLength(8) password?: string;
+  @IsOptional() @IsString() orgLogoUrl?: string;
+  @IsOptional() @IsString() orgCoverUrl?: string;
 }
 
 @ApiTags('Share User')

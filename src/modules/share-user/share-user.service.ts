@@ -231,13 +231,18 @@ export class ShareUserService {
     return { message: 'Share User created successfully.', user: this.safeUser(user) };
   }
 
-  async adminUpdateUser(uuid: string, data: { name?: string; phone?: string; password?: string }) {
+  async adminUpdateUser(
+    uuid: string,
+    data: { name?: string; phone?: string; password?: string; orgLogoUrl?: string; orgCoverUrl?: string },
+  ) {
     const user = await this.userModel.findOne({ where: { uuid } });
     if (!user) throw new NotFoundException('Share User not found');
     const updates: Record<string, unknown> = {};
     if (data.name) updates.name = data.name;
     if (data.phone !== undefined) updates.phone = data.phone || null;
     if (data.password) updates.passwordHash = await argon2.hash(data.password);
+    if (data.orgLogoUrl !== undefined) updates.orgLogoUrl = data.orgLogoUrl || null;
+    if (data.orgCoverUrl !== undefined) updates.orgCoverUrl = data.orgCoverUrl || null;
     await user.update(updates);
     return this.safeUser(user);
   }
