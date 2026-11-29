@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString, MinLength } from 'class-validator';
+import { IsObject, IsOptional, IsString, MinLength } from 'class-validator';
 import { Public } from '../../common/decorators/public.decorator';
 import { ShareUserAuthGuard } from './share-user-auth.guard';
 import { ShareUserRoleGuard, ShareUserRoles } from './share-user-role.guard';
@@ -23,6 +23,7 @@ class AdminUpdateShareUserDto {
   @IsOptional() @IsString() @MinLength(8) password?: string;
   @IsOptional() @IsString() orgLogoUrl?: string;
   @IsOptional() @IsString() orgCoverUrl?: string;
+  @IsOptional() @IsObject() profile?: Record<string, unknown>;
 }
 
 @ApiTags('Share User')

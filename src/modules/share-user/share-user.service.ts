@@ -233,7 +233,14 @@ export class ShareUserService {
 
   async adminUpdateUser(
     uuid: string,
-    data: { name?: string; phone?: string; password?: string; orgLogoUrl?: string; orgCoverUrl?: string },
+    data: {
+      name?: string;
+      phone?: string;
+      password?: string;
+      orgLogoUrl?: string;
+      orgCoverUrl?: string;
+      profile?: Record<string, unknown>;
+    },
   ) {
     const user = await this.userModel.findOne({ where: { uuid } });
     if (!user) throw new NotFoundException('Share User not found');
@@ -243,6 +250,9 @@ export class ShareUserService {
     if (data.password) updates.passwordHash = await argon2.hash(data.password);
     if (data.orgLogoUrl !== undefined) updates.orgLogoUrl = data.orgLogoUrl || null;
     if (data.orgCoverUrl !== undefined) updates.orgCoverUrl = data.orgCoverUrl || null;
+    if (data.profile && typeof data.profile === 'object') {
+      updates.profile = { ...((user as any).profile || {}), ...data.profile };
+    }
     await user.update(updates);
     return this.safeUser(user);
   }
