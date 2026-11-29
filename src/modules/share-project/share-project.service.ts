@@ -307,8 +307,17 @@ export class ShareProjectService implements OnModuleInit {
   async update(ownerId: number, uuid: string, dto: UpdateShareProjectDto) {
     await this.ensureCategory(dto.categoryId);
     const project = await this.ownProject(uuid, ownerId);
-    if (![ShareProjectStatus.DRAFT, ShareProjectStatus.REJECTED, ShareProjectStatus.UNPUBLISHED].includes(project.status)) {
-      throw new BadRequestException('পাবলিশড বা পেন্ডিং প্রজেক্ট সরাসরি এডিট করা যাবে না। শুধুমাত্র ড্রাফট, রিজেক্টেড বা আনপাবলিশড প্রজেক্ট এডিট করা যাবে।');
+    if (
+      ![
+        ShareProjectStatus.DRAFT,
+        ShareProjectStatus.PENDING,
+        ShareProjectStatus.REJECTED,
+        ShareProjectStatus.UNPUBLISHED,
+      ].includes(project.status)
+    ) {
+      throw new BadRequestException(
+        'Request For Publish বা Published অবস্থায় প্রজেক্ট আপডেট করা যাবে না। শুধুমাত্র Pending, Unpublished, Draft বা Rejected অবস্থায় এডিট করা যাবে।',
+      );
     }
     return this.sequelize.transaction(async (transaction) => {
       const fromStatus = project.status;
@@ -1650,7 +1659,7 @@ export class ShareProjectService implements OnModuleInit {
         attributes: [
           'id',
           'uuid',
-          'title',
+          'altText',
           'sortOrder',
           [
             Sequelize.literal(
@@ -2565,7 +2574,7 @@ export class ShareProjectService implements OnModuleInit {
   async getImageAsset(projectUuid: string, imgId: number) {
     const img = await this.imageModel.findOne({
       where: { id: imgId, projectId: projectUuid },
-      attributes: ['id', 'title', 'url'],
+      attributes: ['id', 'altText', 'url'],
     });
     if (!img) throw new NotFoundException('Image not found');
     return img.toJSON();

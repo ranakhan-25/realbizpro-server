@@ -64,9 +64,12 @@ export class ShareUserService {
   }
 
   async register(dto: RegisterShareUserDto) {
-    const existing = await this.userModel.findOne({ where: { [Op.or]: [{ email: dto.email }, ...(dto.phone ? [{ phone: dto.phone }] : [])] } });
+    const existing = await this.userModel.findOne({
+      where: { [Op.or]: [{ email: dto.email }, ...(dto.phone ? [{ phone: dto.phone }] : [])] },
+      attributes: ['id'],
+    });
     if (existing) throw new ConflictException('A Share User with this email or phone already exists');
-    const passwordHash = await argon2.hash(dto.password);
+    const passwordHash = await argon2.hash(dto.password, { timeCost: 2, memoryCost: 16384 });
     const verificationToken = randomBytes(32).toString('hex');
     const user = await this.userModel.create({
       name: dto.name,
