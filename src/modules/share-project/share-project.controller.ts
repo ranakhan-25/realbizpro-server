@@ -876,4 +876,111 @@ export class ShareProjectController {
   ) {
     return this.service.ownerApplyDefaultImageToEmptyProjects(req.user.id, defaultImageUrl);
   }
+
+  @Public()
+  @Get('public/projects/:uuid/documents/:docId')
+  async publicProjectDocument(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Param('docId') docId: string,
+    @Res() res: any,
+  ) {
+    const doc = await this.service.getDocumentAsset(uuid, Number(docId));
+    const url = String(doc.url || '');
+    if (url.startsWith('data:')) {
+      const match = url.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        const mime = match[1];
+        const buffer = Buffer.from(match[2], 'base64');
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        return res.send(buffer);
+      }
+    }
+    return res.redirect(url);
+  }
+
+  @Public()
+  @Get('public/projects/:uuid/images/:imgId')
+  async publicProjectImage(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Param('imgId') imgId: string,
+    @Res() res: any,
+  ) {
+    const img = await this.service.getImageAsset(uuid, Number(imgId));
+    const url = String(img.url || '');
+    if (url.startsWith('data:')) {
+      const match = url.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        const mime = match[1];
+        const buffer = Buffer.from(match[2], 'base64');
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        return res.send(buffer);
+      }
+    }
+    return res.redirect(url);
+  }
+
+  @Public()
+  @Post('public/check-investor-account')
+  checkInvestorAccount(@Body() body: { email?: string; phone?: string }) {
+    return this.service.checkInvestorAccount(body?.email, body?.phone);
+  }
+
+  @Public()
+  @Get('public/organizations')
+  publicTopOrganizations() {
+    return this.service.publicTopOrganizations();
+  }
+
+  @Public()
+  @Get('public/organizations/:ownerId')
+  publicOrganizationChannel(
+    @Param('ownerId') ownerId: string,
+    @Query('viewerUserId') viewerUserId?: string,
+  ) {
+    return this.service.publicOrganizationChannel(
+      Number(ownerId),
+      viewerUserId ? Number(viewerUserId) : undefined,
+    );
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Post('user/organizations/:ownerId/follow')
+  toggleOrganizationFollow(@Req() req: any, @Param('ownerId') ownerId: string) {
+    return this.service.toggleOrganizationFollow(req.user.id, Number(ownerId));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Patch('user/organizations/:ownerId/bell')
+  toggleOrganizationBell(
+    @Req() req: any,
+    @Param('ownerId') ownerId: string,
+    @Body('bellEnabled') bellEnabled: boolean,
+  ) {
+    return this.service.toggleOrganizationBell(req.user.id, Number(ownerId), Boolean(bellEnabled));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Get('user/notifications')
+  getUserNotifications(@Req() req: any) {
+    return this.service.getUserNotifications(req.user.id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Patch('user/notifications/:id/read')
+  markNotificationRead(@Req() req: any, @Param('id') id: string) {
+    return this.service.markNotificationRead(req.user.id, Number(id));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Patch('user/notifications/read-all')
+  markAllNotificationsRead(@Req() req: any) {
+    return this.service.markAllNotificationsRead(req.user.id);
+  }
 }

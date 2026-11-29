@@ -40,7 +40,11 @@ export class CreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() tradeLicenseNo?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() tinBinNo?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() websiteUrl?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() socialLink?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() officeAddress?: string;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) approxSizeSqFt?: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) perSqFtRate?: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) totalApproxCost?: number;
 }
 
 export class PublicCreateShareProjectDto {
@@ -74,7 +78,11 @@ export class PublicCreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() tradeLicenseNo?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() tinBinNo?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() websiteUrl?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() socialLink?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() officeAddress?: string;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) approxSizeSqFt?: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) perSqFtRate?: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) totalApproxCost?: number;
 }
 
 export class PublicInvestmentRequestDto {

@@ -128,6 +128,22 @@ export class ShareProjectService implements OnModuleInit {
       'creatorEmail',
       'creatorPhone',
       'companyName',
+      'userType',
+      'businessType',
+      'tradeLicenseNo',
+      'tinBinNo',
+      'websiteUrl',
+      'socialLink',
+      'officeAddress',
+      'nidNumber',
+      'profession',
+      'designation',
+      'memberCount',
+      'communityRegNo',
+      'communityPurpose',
+      'approxSizeSqFt',
+      'perSqFtRate',
+      'totalApproxCost',
       'createdAt',
       'updatedAt',
       'deletedAt',
@@ -231,22 +247,14 @@ export class ShareProjectService implements OnModuleInit {
     const transaction = await this.sequelize.transaction();
     let project: ShareProject;
     try {
-      const entityMetaParts: string[] = [];
-      if (dto.userType) entityMetaParts.push(`Entity Type: ${dto.userType.toUpperCase()}`);
-      if (dto.designation) entityMetaParts.push(`Designation: ${dto.designation}`);
-      if (dto.nidNumber) entityMetaParts.push(`NID / Passport: ${dto.nidNumber}`);
-      if (dto.profession) entityMetaParts.push(`Profession: ${dto.profession}`);
-      if (dto.tradeLicenseNo) entityMetaParts.push(`Trade License / Reg No: ${dto.tradeLicenseNo}`);
-      if (dto.tinBinNo) entityMetaParts.push(`TIN / BIN: ${dto.tinBinNo}`);
-      if (dto.businessType) entityMetaParts.push(`Business Type: ${dto.businessType}`);
-      if (dto.memberCount) entityMetaParts.push(`Community Members: ${dto.memberCount}`);
-      if (dto.communityRegNo) entityMetaParts.push(`Association Reg No: ${dto.communityRegNo}`);
-      if (dto.websiteUrl) entityMetaParts.push(`Website: ${dto.websiteUrl}`);
-      if (dto.officeAddress) entityMetaParts.push(`Office / Address: ${dto.officeAddress}`);
-
-      const fullDescription = entityMetaParts.length > 0
-        ? `${dto.description}\n\n---\n📋 **[Entity & Creator Profile]**\n${entityMetaParts.join('\n')}`
-        : dto.description;
+      const approxSize = dto.approxSizeSqFt !== undefined ? Number(dto.approxSizeSqFt) : null;
+      const perSqFt = dto.perSqFtRate !== undefined ? Number(dto.perSqFtRate) : null;
+      const approxCost =
+        dto.totalApproxCost !== undefined
+          ? Number(dto.totalApproxCost)
+          : approxSize && perSqFt
+            ? Math.round(approxSize * perSqFt * 100) / 100
+            : null;
 
       project = await this.projectModel.create({
         code: (dto as any).code || this.generateCode('SP', dto.name),
@@ -265,11 +273,15 @@ export class ShareProjectService implements OnModuleInit {
         tradeLicenseNo: dto.tradeLicenseNo || null,
         tinBinNo: dto.tinBinNo || null,
         websiteUrl: dto.websiteUrl || null,
+        socialLink: dto.socialLink || null,
         officeAddress: dto.officeAddress || null,
+        approxSizeSqFt: approxSize !== null ? approxSize.toString() : null,
+        perSqFtRate: perSqFt !== null ? perSqFt.toString() : null,
+        totalApproxCost: approxCost !== null ? approxCost.toString() : null,
         ownerId,
         categoryId: dto.categoryId,
         name: dto.name,
-        description: fullDescription,
+        description: dto.description,
         location: dto.location,
         thumbnailUrl: dto.thumbnailUrl || dto.images?.[0]?.url || null,
         totalInvestmentAmount: dto.totalInvestmentAmount,
@@ -285,7 +297,7 @@ export class ShareProjectService implements OnModuleInit {
       await this.historyModel.create({ projectId: project.uuid, fromStatus: ShareProjectStatus.DRAFT, toStatus: ShareProjectStatus.DRAFT, changedBy: ownerId, note: 'Draft created' }, { transaction });
       await transaction.commit();
       this.clearPublicCache();
-      return project.reload();
+      return project.toJSON();
     } catch (error) {
       await transaction.rollback();
       throw error;
@@ -300,12 +312,21 @@ export class ShareProjectService implements OnModuleInit {
     }
     return this.sequelize.transaction(async (transaction) => {
       const fromStatus = project.status;
+      const approxSize = dto.approxSizeSqFt !== undefined ? Number(dto.approxSizeSqFt) : null;
+      const perSqFt = dto.perSqFtRate !== undefined ? Number(dto.perSqFtRate) : null;
+      const approxCost =
+        dto.totalApproxCost !== undefined
+          ? Number(dto.totalApproxCost)
+          : approxSize && perSqFt
+            ? Math.round(approxSize * perSqFt * 100) / 100
+            : null;
+
       await project.update({
         categoryId: dto.categoryId,
         name: dto.name,
         description: dto.description,
         location: dto.location,
-        thumbnailUrl: dto.thumbnailUrl || dto.images?.[0]?.url || null,
+        thumbnailUrl: dto.thumbnailUrl || dto.images?.[0]?.url || project.thumbnailUrl || null,
         totalInvestmentAmount: dto.totalInvestmentAmount,
         totalShares: dto.totalShares,
         pricePerShare: dto.pricePerShare,
@@ -313,12 +334,32 @@ export class ShareProjectService implements OnModuleInit {
         expectedAnnualReturn: dto.expectedAnnualReturn,
         startDate: dto.startDate,
         endDate: dto.endDate,
+        ...(dto.creatorName !== undefined ? { creatorName: dto.creatorName } : {}),
+        ...(dto.creatorEmail !== undefined ? { creatorEmail: dto.creatorEmail } : {}),
+        ...(dto.creatorPhone !== undefined ? { creatorPhone: dto.creatorPhone } : {}),
+        ...(dto.companyName !== undefined ? { companyName: dto.companyName } : {}),
+        ...(dto.userType !== undefined ? { userType: dto.userType } : {}),
+        ...(dto.nidNumber !== undefined ? { nidNumber: dto.nidNumber } : {}),
+        ...(dto.profession !== undefined ? { profession: dto.profession } : {}),
+        ...(dto.designation !== undefined ? { designation: dto.designation } : {}),
+        ...(dto.memberCount !== undefined ? { memberCount: dto.memberCount } : {}),
+        ...(dto.communityRegNo !== undefined ? { communityRegNo: dto.communityRegNo } : {}),
+        ...(dto.communityPurpose !== undefined ? { communityPurpose: dto.communityPurpose } : {}),
+        ...(dto.businessType !== undefined ? { businessType: dto.businessType } : {}),
+        ...(dto.tradeLicenseNo !== undefined ? { tradeLicenseNo: dto.tradeLicenseNo } : {}),
+        ...(dto.tinBinNo !== undefined ? { tinBinNo: dto.tinBinNo } : {}),
+        ...(dto.websiteUrl !== undefined ? { websiteUrl: dto.websiteUrl } : {}),
+        ...(dto.socialLink !== undefined ? { socialLink: dto.socialLink } : {}),
+        ...(dto.officeAddress !== undefined ? { officeAddress: dto.officeAddress } : {}),
+        ...(approxSize !== null ? { approxSizeSqFt: approxSize.toString() } : {}),
+        ...(perSqFt !== null ? { perSqFtRate: perSqFt.toString() } : {}),
+        ...(approxCost !== null ? { totalApproxCost: approxCost.toString() } : {}),
         status: project.status === ShareProjectStatus.REJECTED ? ShareProjectStatus.DRAFT : project.status,
       } as any, { transaction });
       await this.syncAssets(uuid, dto, transaction);
       await this.historyModel.create({ projectId: uuid, fromStatus, toStatus: project.status, changedBy: ownerId, note: 'Project details updated' }, { transaction });
       this.clearPublicCache();
-      return project.reload({ transaction });
+      return project.toJSON();
     });
   }
 
@@ -1084,6 +1125,11 @@ export class ShareProjectService implements OnModuleInit {
     });
 
     // Notify Project Creator / Owner via Email asynchronously (non-blocking)
+    if (nextStatus === ShareProjectStatus.PUBLISHED) {
+      void this.notifyOrgFollowersOnPublish(project).catch((err) =>
+        console.error('Failed to notify org followers:', err),
+      );
+    }
     void (async () => {
       try {
         let recipientEmail = project.creatorEmail;
@@ -1177,28 +1223,20 @@ export class ShareProjectService implements OnModuleInit {
     const transaction = await this.sequelize.transaction();
     let project: ShareProject;
     try {
-      const entityMetaParts: string[] = [];
-      if (dto.userType) entityMetaParts.push(`Entity Type: ${dto.userType.toUpperCase()}`);
-      if (dto.designation) entityMetaParts.push(`Designation: ${dto.designation}`);
-      if (dto.nidNumber) entityMetaParts.push(`NID / Passport: ${dto.nidNumber}`);
-      if (dto.profession) entityMetaParts.push(`Profession: ${dto.profession}`);
-      if (dto.tradeLicenseNo) entityMetaParts.push(`Trade License / Reg No: ${dto.tradeLicenseNo}`);
-      if (dto.tinBinNo) entityMetaParts.push(`TIN / BIN: ${dto.tinBinNo}`);
-      if (dto.businessType) entityMetaParts.push(`Business Type: ${dto.businessType}`);
-      if (dto.memberCount) entityMetaParts.push(`Community Members: ${dto.memberCount}`);
-      if (dto.communityRegNo) entityMetaParts.push(`Association Reg No: ${dto.communityRegNo}`);
-      if (dto.websiteUrl) entityMetaParts.push(`Website: ${dto.websiteUrl}`);
-      if (dto.officeAddress) entityMetaParts.push(`Office / Address: ${dto.officeAddress}`);
-
-      const fullDescription = entityMetaParts.length > 0
-        ? `${dto.description}\n\n---\n📋 **[Entity & Creator Profile]**\n${entityMetaParts.join('\n')}`
-        : dto.description;
+      const approxSize = dto.approxSizeSqFt !== undefined ? Number(dto.approxSizeSqFt) : null;
+      const perSqFt = dto.perSqFtRate !== undefined ? Number(dto.perSqFtRate) : null;
+      const approxCost =
+        dto.totalApproxCost !== undefined
+          ? Number(dto.totalApproxCost)
+          : approxSize && perSqFt
+            ? Math.round(approxSize * perSqFt * 100) / 100
+            : null;
 
       project = await this.projectModel.create({
         ownerId: owner.id,
         categoryId: dto.categoryId,
         name: dto.name,
-        description: fullDescription,
+        description: dto.description,
         location: dto.location,
         totalInvestmentAmount: dto.totalInvestmentAmount.toString(),
         totalShares: dto.totalShares,
@@ -1226,42 +1264,45 @@ export class ShareProjectService implements OnModuleInit {
         tradeLicenseNo: dto.tradeLicenseNo || null,
         tinBinNo: dto.tinBinNo || null,
         websiteUrl: dto.websiteUrl || null,
+        socialLink: dto.socialLink || null,
         officeAddress: dto.officeAddress || null,
+        approxSizeSqFt: approxSize !== null ? approxSize.toString() : null,
+        perSqFtRate: perSqFt !== null ? perSqFt.toString() : null,
+        totalApproxCost: approxCost !== null ? approxCost.toString() : null,
       } as any, { transaction });
     await this.syncAssets(project.uuid, dto, transaction);
     await transaction.commit();
+    this.clearPublicCache();
     } catch (error) {
       await transaction.rollback();
       throw error;
     }
-    try {
-      await this.emailService.sendMail({
-        to: dto.creatorEmail,
-        subject: `[RealBiz Pro] Project Submitted: ${project.name} (${(project as any).code})`,
-        html: `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-            <div style="border-bottom: 2px solid #10b981; padding-bottom: 16px; margin-bottom: 20px;">
-              <h2 style="color: #0f172a; margin: 0; font-size: 20px;">Project Submission Received</h2>
-            </div>
-            <p style="color: #334155; font-size: 15px;">Hello <strong>${dto.creatorName}</strong>,</p>
-            <p style="color: #334155; font-size: 14px; line-height: 1.6;">
-              Your project <strong>${project.name}</strong> has been successfully submitted and is currently pending review by Admin.
-            </p>
-            <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 16px; border-radius: 8px; margin: 20px 0;">
-              <p style="margin: 0 0 6px 0; font-size: 14px; color: #64748b;">Project Code: <strong style="color: #0f172a;">${(project as any).code}</strong></p>
-              <p style="margin: 0 0 6px 0; font-size: 14px; color: #64748b;">Total Investment Target: <strong style="color: #059669;">৳${Number(dto.totalInvestmentAmount).toLocaleString()}</strong></p>
-              <p style="margin: 0; font-size: 14px; color: #64748b;">Total Shares: <strong style="color: #0f172a;">${dto.totalShares}</strong></p>
-            </div>
-            <p style="color: #64748b; font-size: 13px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-              You will receive an email notification as soon as your project is reviewed and approved.
-            </p>
+    void this.emailService.sendMail({
+      to: dto.creatorEmail,
+      subject: `[RealBiz Pro] Project Submitted: ${project.name} (${(project as any).code})`,
+      html: `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+          <div style="border-bottom: 2px solid #10b981; padding-bottom: 16px; margin-bottom: 20px;">
+            <h2 style="color: #0f172a; margin: 0; font-size: 20px;">Project Submission Received</h2>
           </div>
-        `,
-      });
-    } catch (createMailErr) {
+          <p style="color: #334155; font-size: 15px;">Hello <strong>${dto.creatorName}</strong>,</p>
+          <p style="color: #334155; font-size: 14px; line-height: 1.6;">
+            Your project <strong>${project.name}</strong> has been successfully submitted and is currently pending review by Admin.
+          </p>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 16px; border-radius: 8px; margin: 20px 0;">
+            <p style="margin: 0 0 6px 0; font-size: 14px; color: #64748b;">Project Code: <strong style="color: #0f172a;">${(project as any).code}</strong></p>
+            <p style="margin: 0 0 6px 0; font-size: 14px; color: #64748b;">Total Investment Target: <strong style="color: #059669;">৳${Number(dto.totalInvestmentAmount).toLocaleString()}</strong></p>
+            <p style="margin: 0; font-size: 14px; color: #64748b;">Total Shares: <strong style="color: #0f172a;">${dto.totalShares}</strong></p>
+          </div>
+          <p style="color: #64748b; font-size: 13px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
+            You will receive an email notification as soon as your project is reviewed and approved.
+          </p>
+        </div>
+      `,
+    }).catch((createMailErr) => {
       console.error('Failed to send project submission email:', createMailErr);
-    }
-    return project;
+    });
+    return project.toJSON();
   }
 
   async publicInvestmentRequest(dto: PublicInvestmentRequestDto) {
@@ -1579,23 +1620,60 @@ export class ShareProjectService implements OnModuleInit {
       return cached.data;
     }
 
-    const project = await this.projectModel.findOne({ where: { uuid, status: ShareProjectStatus.PUBLISHED } });
+    const project = await this.projectModel.findOne({
+      where: { uuid, status: ShareProjectStatus.PUBLISHED },
+      attributes: this.lightweightProjectAttributes(),
+    });
     if (!project) throw new NotFoundException('Published Share Project not found');
+
     const [category, documents, images] = await Promise.all([
-      this.categoryModel.findByPk(project.categoryId),
-      this.documentModel.findAll({ where: { projectId: project.uuid }, order: [['createdAt', 'ASC']] }),
-      this.imageModel.findAll({ where: { projectId: project.uuid }, order: [['sortOrder', 'ASC']] }),
+      this.categoryModel.findByPk(project.categoryId, { attributes: ['id', 'uuid', 'name', 'code'] }),
+      this.documentModel.findAll({
+        where: { projectId: project.uuid },
+        attributes: [
+          'id',
+          'uuid',
+          'title',
+          'fileType',
+          [
+            Sequelize.literal(
+              `CASE WHEN url LIKE 'data:%' THEN CONCAT('/realbizpro/api/v1/share-project/public/projects/', project_uuid, '/documents/', id) ELSE url END`,
+            ),
+            'url',
+          ],
+        ],
+        order: [['createdAt', 'ASC']],
+        raw: true,
+      }),
+      this.imageModel.findAll({
+        where: { projectId: project.uuid },
+        attributes: [
+          'id',
+          'uuid',
+          'title',
+          'sortOrder',
+          [
+            Sequelize.literal(
+              `CASE WHEN url LIKE 'data:%' THEN CONCAT('/realbizpro/api/v1/share-project/public/projects/', project_uuid, '/images/', id) ELSE url END`,
+            ),
+            'url',
+          ],
+        ],
+        order: [['sortOrder', 'ASC']],
+        raw: true,
+      }),
     ]);
+
     const item = project.toJSON() as any;
     item.category = category ? { id: category.id, uuid: category.uuid, name: category.name, code: category.code } : null;
-    item.documents = documents.map((doc) => doc.toJSON());
-    item.images = images.map((img) => img.toJSON());
+    item.documents = documents;
+    item.images = images;
     if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
       item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
     }
 
-    // In-memory cache for 60 seconds to ensure high performance
-    this.publicProjectCache.set(uuid, { data: item, expiry: now + 60_000 });
+    // In-memory cache for 5 minutes
+    this.publicProjectCache.set(uuid, { data: item, expiry: now + 300_000 });
     return item;
   }
 
@@ -2473,5 +2551,236 @@ export class ShareProjectService implements OnModuleInit {
       totalProjectCount: allOwnedProjects.length,
       leads,
     };
+  }
+
+  async getDocumentAsset(projectUuid: string, docId: number) {
+    const doc = await this.documentModel.findOne({
+      where: { id: docId, projectId: projectUuid },
+      attributes: ['id', 'title', 'fileType', 'url'],
+    });
+    if (!doc) throw new NotFoundException('Document not found');
+    return doc.toJSON();
+  }
+
+  async getImageAsset(projectUuid: string, imgId: number) {
+    const img = await this.imageModel.findOne({
+      where: { id: imgId, projectId: projectUuid },
+      attributes: ['id', 'title', 'url'],
+    });
+    if (!img) throw new NotFoundException('Image not found');
+    return img.toJSON();
+  }
+
+  async checkInvestorAccount(email?: string, phone?: string) {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanPhone = (phone || '').trim();
+    const conditions: any[] = [];
+    if (cleanEmail) {
+      conditions.push(Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail));
+    }
+    if (cleanPhone) {
+      conditions.push({ phone: cleanPhone });
+    }
+    if (!conditions.length) return { exists: false };
+    const found = await this.shareUserModel.findOne({
+      where: { [Op.or]: conditions },
+      attributes: ['id', 'uuid', 'email', 'role'],
+    });
+    return { exists: Boolean(found), role: found?.role || null };
+  }
+
+  async publicTopOrganizations() {
+    const rows = (await this.sequelize.query(
+      `
+      SELECT
+        p.owner_id AS "ownerId",
+        COALESCE(NULLIF(MAX(p.company_name), ''), MAX(u.profile->>'companyName'), MAX(u.name), 'Organization') AS "organizationName",
+        COALESCE(NULLIF(MAX(p.business_type), ''), MAX(u.profile->>'businessType'), 'Private Limited Company') AS "businessType",
+        COALESCE(NULLIF(MAX(p.website_url), ''), MAX(u.profile->>'website'), '') AS "websiteUrl",
+        COALESCE(NULLIF(MAX(p.social_link), ''), MAX(u.profile->>'facebookPage'), '') AS "socialLink",
+        COALESCE(NULLIF(MAX(p.office_address), ''), MAX(u.profile->>'officeAddress'), '') AS "officeAddress",
+        COALESCE(NULLIF(MAX(u.org_logo_url), ''), '/image/logo.jpeg') AS "logoUrl",
+        COALESCE(NULLIF(MAX(u.org_cover_url), ''), '') AS "coverUrl",
+        COUNT(p.id)::int AS "publishedCount",
+        COALESCE((SELECT COUNT(*)::int FROM share_org_follows f WHERE f.organization_owner_id = p.owner_id), 0) AS "followerCount"
+      FROM share_projects p
+      LEFT JOIN share_users u ON u.id = p.owner_id
+      WHERE p.deleted_at IS NULL
+        AND p.status = 'published'
+        AND LOWER(COALESCE(p.user_type, '')) IN ('organization', 'organisation')
+      GROUP BY p.owner_id
+      ORDER BY "publishedCount" DESC, "followerCount" DESC
+      LIMIT 24
+      `,
+      { type: 'SELECT' as any },
+    )) as any[];
+    return rows || [];
+  }
+
+  async publicOrganizationChannel(ownerId: number, viewerUserId?: number) {
+    const user = await this.shareUserModel.findByPk(ownerId, {
+      attributes: ['id', 'uuid', 'name', 'email', 'phone', 'profile', 'orgLogoUrl', 'orgCoverUrl'],
+    });
+    if (!user) throw new NotFoundException('Organization not found');
+
+    const projects = await this.projectModel.findAll({
+      where: {
+        ownerId,
+        status: ShareProjectStatus.PUBLISHED,
+        [Op.or]: [
+          Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('user_type')), 'organization'),
+          Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('user_type')), 'organisation'),
+        ],
+      },
+      attributes: this.lightweightProjectAttributes(),
+      include: [{ model: ShareProjectCategory, attributes: ['id', 'name', 'code'] }],
+      order: [['publishedAt', 'DESC'], ['createdAt', 'DESC']],
+    });
+
+    const [followerCountRow] = (await this.sequelize.query(
+      `SELECT COUNT(*)::int AS cnt FROM share_org_follows WHERE organization_owner_id = :ownerId`,
+      { replacements: { ownerId }, type: 'SELECT' as any },
+    )) as any[];
+
+    let isFollowing = false;
+    let bellEnabled = false;
+    if (viewerUserId) {
+      const [followRow] = (await this.sequelize.query(
+        `SELECT bell_enabled FROM share_org_follows WHERE organization_owner_id = :ownerId AND follower_user_id = :viewerUserId LIMIT 1`,
+        { replacements: { ownerId, viewerUserId }, type: 'SELECT' as any },
+      )) as any[];
+      if (followRow) {
+        isFollowing = true;
+        bellEnabled = Boolean(followRow.bell_enabled);
+      }
+    }
+
+    const p = (user.profile as Record<string, any>) || {};
+    const firstOrgProject = projects[0];
+    return {
+      ownerId: Number(user.id),
+      ownerUuid: user.uuid,
+      organizationName: firstOrgProject?.companyName || p.companyName || user.name || 'Organization',
+      businessType: firstOrgProject?.businessType || p.businessType || 'Private Limited Company',
+      websiteUrl: firstOrgProject?.websiteUrl || p.website || '',
+      socialLink: firstOrgProject?.socialLink || p.facebookPage || '',
+      officeAddress: firstOrgProject?.officeAddress || p.officeAddress || '',
+      logoUrl: user.orgLogoUrl || '/image/logo.jpeg',
+      coverUrl: user.orgCoverUrl || '',
+      followerCount: Number(followerCountRow?.cnt || 0),
+      isFollowing,
+      bellEnabled,
+      publishedCount: projects.length,
+      projects: projects.map((proj) => {
+        const j = proj.toJSON() as any;
+        if (typeof j.thumbnailUrl === 'string' && j.thumbnailUrl.startsWith('data:image')) {
+          j.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${j.uuid}/thumbnail`;
+        }
+        return j;
+      }),
+    };
+  }
+
+  async toggleOrganizationFollow(followerUserId: number, ownerId: number) {
+    const [existing] = (await this.sequelize.query(
+      `SELECT id, bell_enabled FROM share_org_follows WHERE organization_owner_id = :ownerId AND follower_user_id = :followerUserId LIMIT 1`,
+      { replacements: { ownerId, followerUserId }, type: 'SELECT' as any },
+    )) as any[];
+
+    let isFollowing = false;
+    let bellEnabled = false;
+    if (existing) {
+      await this.sequelize.query(
+        `DELETE FROM share_org_follows WHERE organization_owner_id = :ownerId AND follower_user_id = :followerUserId`,
+        { replacements: { ownerId, followerUserId } },
+      );
+      isFollowing = false;
+      bellEnabled = false;
+    } else {
+      await this.sequelize.query(
+        `INSERT INTO share_org_follows (organization_owner_id, follower_user_id, bell_enabled) VALUES (:ownerId, :followerUserId, true)`,
+        { replacements: { ownerId, followerUserId } },
+      );
+      isFollowing = true;
+      bellEnabled = true;
+    }
+
+    const [cntRow] = (await this.sequelize.query(
+      `SELECT COUNT(*)::int AS cnt FROM share_org_follows WHERE organization_owner_id = :ownerId`,
+      { replacements: { ownerId }, type: 'SELECT' as any },
+    )) as any[];
+
+    return { isFollowing, bellEnabled, followerCount: Number(cntRow?.cnt || 0) };
+  }
+
+  async toggleOrganizationBell(followerUserId: number, ownerId: number, bellEnabled: boolean) {
+    const [existing] = (await this.sequelize.query(
+      `SELECT id FROM share_org_follows WHERE organization_owner_id = :ownerId AND follower_user_id = :followerUserId LIMIT 1`,
+      { replacements: { ownerId, followerUserId }, type: 'SELECT' as any },
+    )) as any[];
+
+    if (existing) {
+      await this.sequelize.query(
+        `UPDATE share_org_follows SET bell_enabled = :bellEnabled, updated_at = NOW() WHERE organization_owner_id = :ownerId AND follower_user_id = :followerUserId`,
+        { replacements: { ownerId, followerUserId, bellEnabled: Boolean(bellEnabled) } },
+      );
+    } else {
+      await this.sequelize.query(
+        `INSERT INTO share_org_follows (organization_owner_id, follower_user_id, bell_enabled) VALUES (:ownerId, :followerUserId, :bellEnabled)`,
+        { replacements: { ownerId, followerUserId, bellEnabled: Boolean(bellEnabled) } },
+      );
+    }
+    return { isFollowing: true, bellEnabled: Boolean(bellEnabled) };
+  }
+
+  private async notifyOrgFollowersOnPublish(project: any) {
+    const orgType = String(project?.userType || '').toLowerCase();
+    if (!['organization', 'organisation'].includes(orgType) || !project?.ownerId) return;
+
+    const followers = (await this.sequelize.query(
+      `SELECT follower_user_id FROM share_org_follows WHERE organization_owner_id = :ownerId AND bell_enabled = true`,
+      { replacements: { ownerId: project.ownerId }, type: 'SELECT' as any },
+    )) as any[];
+
+    const orgName = project.companyName || project.creatorName || 'Organization';
+    const title = `${orgName} published a new project`;
+    const message = `"${project.name}" has just been published. Click to view project details.`;
+    const link = `/projects/${project.uuid}`;
+
+    // Notify bell-enabled followers AND the organization seller account
+    const recipientIds = new Set<number>(followers.map((f) => Number(f.follower_user_id)));
+    recipientIds.add(Number(project.ownerId));
+
+    for (const uid of recipientIds) {
+      await this.sequelize.query(
+        `INSERT INTO share_user_notifications (user_id, title, message, link, type) VALUES (:userId, :title, :message, :link, 'org_project_published')`,
+        { replacements: { userId: uid, title, message, link } },
+      );
+    }
+  }
+
+  async getUserNotifications(userId: number) {
+    const rows = (await this.sequelize.query(
+      `SELECT id, uuid, title, message, link, type, is_read AS "isRead", created_at AS "createdAt" FROM share_user_notifications WHERE user_id = :userId ORDER BY created_at DESC LIMIT 50`,
+      { replacements: { userId }, type: 'SELECT' as any },
+    )) as any[];
+    const unreadCount = rows.filter((r) => !r.isRead).length;
+    return { unreadCount, notifications: rows };
+  }
+
+  async markNotificationRead(userId: number, id: number) {
+    await this.sequelize.query(
+      `UPDATE share_user_notifications SET is_read = true, updated_at = NOW() WHERE id = :id AND user_id = :userId`,
+      { replacements: { id, userId } },
+    );
+    return { success: true };
+  }
+
+  async markAllNotificationsRead(userId: number) {
+    await this.sequelize.query(
+      `UPDATE share_user_notifications SET is_read = true, updated_at = NOW() WHERE user_id = :userId AND is_read = false`,
+      { replacements: { userId } },
+    );
+    return { success: true };
   }
 }

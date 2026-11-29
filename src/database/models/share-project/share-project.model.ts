@@ -70,8 +70,20 @@ export class ShareProject extends BaseModel<ShareProjectAttributes, ShareProject
   @Column({ type: DataType.TEXT, allowNull: true, field: 'website_url' })
   declare websiteUrl?: string;
 
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'social_link' })
+  declare socialLink?: string;
+
   @Column({ type: DataType.TEXT, allowNull: true, field: 'office_address' })
   declare officeAddress?: string;
+
+  @Column({ type: DataType.DECIMAL(18, 2), allowNull: true, field: 'approx_size_sqft' })
+  declare approxSizeSqFt?: string;
+
+  @Column({ type: DataType.DECIMAL(18, 2), allowNull: true, field: 'per_sqft_rate' })
+  declare perSqFtRate?: string;
+
+  @Column({ type: DataType.DECIMAL(18, 2), allowNull: true, field: 'total_approx_cost' })
+  declare totalApproxCost?: string;
   @ForeignKey(() => ShareUser)
   @Column({ type: DataType.BIGINT, allowNull: false, field: 'owner_id' })
   declare ownerId: number;

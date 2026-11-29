@@ -78,4 +78,10 @@ export class ShareUser extends BaseModel<ShareUserAttributes, ShareUserCreationA
 
   @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: 'allow_lead_view' })
   declare allowLeadView: boolean;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'org_logo_url' })
+  declare orgLogoUrl?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'org_cover_url' })
+  declare orgCoverUrl?: string;
 }

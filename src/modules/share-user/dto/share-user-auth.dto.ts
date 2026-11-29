@@ -38,6 +38,9 @@ export class VerifyShareUserEmailDto {
 export class UpdateShareUserProfileDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() name?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() phone?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() orgLogoUrl?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() orgCoverUrl?: string;
+  @ApiProperty({ required: false }) @IsOptional() profile?: Record<string, any>;
 }
 
 export class ChangeShareUserPasswordDto {

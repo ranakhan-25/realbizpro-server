@@ -57,6 +57,8 @@ export class ShareUserService {
       status: user.status,
       emailVerified: user.emailVerified,
       allowLeadView: Boolean(user.allowLeadView),
+      orgLogoUrl: user.orgLogoUrl || null,
+      orgCoverUrl: user.orgCoverUrl || null,
       createdAt: user.createdAt,
     };
   }
@@ -148,7 +150,15 @@ export class ShareUserService {
   async updateProfile(userId: number, dto: UpdateShareUserProfileDto) {
     const user = await this.userModel.findByPk(userId);
     if (!user) throw new NotFoundException('Share User not found');
-    await user.update(dto);
+    const updates: Record<string, any> = {};
+    if (dto.name !== undefined) updates.name = dto.name;
+    if (dto.phone !== undefined) updates.phone = dto.phone;
+    if (dto.orgLogoUrl !== undefined) updates.orgLogoUrl = dto.orgLogoUrl || null;
+    if (dto.orgCoverUrl !== undefined) updates.orgCoverUrl = dto.orgCoverUrl || null;
+    if (dto.profile && typeof dto.profile === 'object') {
+      updates.profile = { ...(user.profile || {}), ...dto.profile };
+    }
+    await user.update(updates as any);
     return this.safeUser(user);
   }
 
