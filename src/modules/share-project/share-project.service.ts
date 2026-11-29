@@ -2642,7 +2642,7 @@ export class ShareProjectService implements OnModuleInit {
         ],
       },
       attributes: this.lightweightProjectAttributes(),
-      include: [{ model: ShareProjectCategory, attributes: ['id', 'name', 'code'] }],
+      include: [{ model: this.categoryModel, attributes: ['id', 'name', 'code'] }],
       order: [['publishedAt', 'DESC'], ['createdAt', 'DESC']],
     });
 
