@@ -3380,7 +3380,7 @@ export class ShareProjectService implements OnModuleInit {
     if (method === 'gateway' && this.sslcommerzService) {
       const apiBase = (this.configService?.get<string>('BACKEND_DOMAIN') || 'http://localhost:5002').replace(/\/+$/, '');
       const frontendBase = (this.configService?.get<string>('FRONTEND_URL') || 'http://localhost:3000').replace(/\/+$/, '');
-      const res = await this.sslcommerzService.initPayment({
+      const res = await this.sslcommerzService.initiatePaymentSession({
         totalAmount: Math.max(10, Number(pkg.price || 10)),
         tranId: `PKG-${sub.id}-${Date.now()}`,
         successUrl: `${apiBase}/realbizpro/api/v1/share-project/public/packages/gateway-success?subUuid=${sub.uuid}`,
@@ -3393,14 +3393,14 @@ export class ShareProjectService implements OnModuleInit {
         customerAddress: body.buyerAddress?.trim() || 'Dhaka',
         productName: pkg.name,
       });
-      if (res.success && res.gatewayUrl) {
+      if (res.gatewayUrl) {
         return {
           status: 'redirect',
           paymentUrl: res.gatewayUrl,
           subscription: sub,
         };
       }
-      throw new BadRequestException(res.error || 'Could not initiate payment gateway');
+      throw new BadRequestException(res.failedreason || 'Could not initiate payment gateway');
     }
 
     return {
