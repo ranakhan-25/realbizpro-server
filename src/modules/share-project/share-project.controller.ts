@@ -1090,15 +1090,38 @@ export class ShareProjectController {
 
   @Public()
   @Post('public/packages/gateway-success')
-  async gatewayPackageSuccessPost(@Query('subUuid') subUuid: string, @Res() res: any) {
-    const redirectUrl = await this.service.handleGatewayPackageSuccess(subUuid);
+  async gatewayPackageSuccessPost(
+    @Query('subUuid') subUuid: string,
+    @Body() body: any,
+    @Query() query: any,
+    @Res() res: any,
+  ) {
+    const redirectUrl = await this.service.handleGatewayPackageSuccess(subUuid, { ...query, ...body });
     return res.redirect(redirectUrl);
   }
 
   @Public()
   @Get('public/packages/gateway-success')
-  async gatewayPackageSuccessGet(@Query('subUuid') subUuid: string, @Res() res: any) {
-    const redirectUrl = await this.service.handleGatewayPackageSuccess(subUuid);
+  async gatewayPackageSuccessGet(
+    @Query('subUuid') subUuid: string,
+    @Query() query: any,
+    @Res() res: any,
+  ) {
+    const redirectUrl = await this.service.handleGatewayPackageSuccess(subUuid, query);
+    return res.redirect(redirectUrl);
+  }
+
+  @Public()
+  @Post('public/packages/gateway-fail')
+  async gatewayPackageFailPost(@Query('subUuid') subUuid: string, @Query('reason') reason: string, @Res() res: any) {
+    const redirectUrl = await this.service.handleGatewayPackageAbort(subUuid, reason === 'cancelled' ? 'cancelled' : 'failed');
+    return res.redirect(redirectUrl);
+  }
+
+  @Public()
+  @Get('public/packages/gateway-fail')
+  async gatewayPackageFailGet(@Query('subUuid') subUuid: string, @Query('reason') reason: string, @Res() res: any) {
+    const redirectUrl = await this.service.handleGatewayPackageAbort(subUuid, reason === 'cancelled' ? 'cancelled' : 'failed');
     return res.redirect(redirectUrl);
   }
 

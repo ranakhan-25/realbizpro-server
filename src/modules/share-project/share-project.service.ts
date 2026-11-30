@@ -3394,14 +3394,24 @@ export class ShareProjectService implements OnModuleInit {
     }
 
     if (method === 'gateway' && this.sslcommerzService) {
-      const apiBase = (this.configService?.get<string>('BACKEND_DOMAIN') || 'http://localhost:5002').replace(/\/+$/, '');
+      const port = this.configService?.get<string>('PORT') || '5002';
+      const rawDomain = (this.configService?.get<string>('BACKEND_DOMAIN') || `http://localhost:${port}`).replace(/\/+$/, '');
+      const apiBase =
+        rawDomain === 'http://localhost' || rawDomain === 'http://127.0.0.1'
+          ? `${rawDomain}:${port}`
+          : rawDomain;
       const frontendBase = (this.configService?.get<string>('FRONTEND_URL') || 'http://localhost:3000').replace(/\/+$/, '');
+      const tranId = `PKG-${sub.id}-${Date.now()}`;
+      await this.sequelize.query(
+        `UPDATE share_package_subscriptions SET transaction_number = :tranId, updated_at = NOW() WHERE uuid = :uuid`,
+        { replacements: { tranId, uuid: sub.uuid } },
+      );
       const res = await this.sslcommerzService.initiatePaymentSession({
         totalAmount: Math.max(10, Number(pkg.price || 10)),
-        tranId: `PKG-${sub.id}-${Date.now()}`,
+        tranId,
         successUrl: `${apiBase}/realbizpro/api/v1/share-project/public/packages/gateway-success?subUuid=${sub.uuid}`,
-        failUrl: `${frontendBase}/projects?package=failed`,
-        cancelUrl: `${frontendBase}/projects?package=cancelled`,
+        failUrl: `${apiBase}/realbizpro/api/v1/share-project/public/packages/gateway-fail?subUuid=${sub.uuid}&reason=failed`,
+        cancelUrl: `${apiBase}/realbizpro/api/v1/share-project/public/packages/gateway-fail?subUuid=${sub.uuid}&reason=cancelled`,
         ipnUrl: `${apiBase}/realbizpro/api/v1/share-project/public/packages/gateway-success?subUuid=${sub.uuid}`,
         customerName: body.buyerName.trim(),
         customerEmail: body.buyerEmail.trim(),
@@ -3413,7 +3423,7 @@ export class ShareProjectService implements OnModuleInit {
         return {
           status: 'redirect',
           paymentUrl: res.gatewayUrl,
-          subscription: sub,
+          subscription: { ...sub, transaction_number: tranId },
         };
       }
       throw new BadRequestException(res.failedreason || 'Could not initiate payment gateway');
@@ -3426,17 +3436,52 @@ export class ShareProjectService implements OnModuleInit {
     };
   }
 
-  async handleGatewayPackageSuccess(subUuid: string) {
+  async handleGatewayPackageSuccess(subUuid: string, callbackData?: Record<string, any>) {
     const frontendBase = (this.configService?.get<string>('FRONTEND_URL') || 'http://localhost:3000').replace(/\/+$/, '');
-    if (!subUuid) return `${frontendBase}/projects?package=failed`;
+    if (!subUuid) return `${frontendBase}/?package=failed#packages`;
     const [sub] = (await this.sequelize.query(
       `SELECT * FROM share_package_subscriptions WHERE uuid = :subUuid LIMIT 1`,
       { replacements: { subUuid }, type: 'SELECT' as any },
     )) as any[];
-    if (sub && sub.status !== 'active') {
+    if (!sub) return `${frontendBase}/?package=failed#packages`;
+
+    const valId = callbackData?.val_id ? String(callbackData.val_id) : '';
+    if (valId && this.sslcommerzService) {
+      try {
+        const validation = await this.sslcommerzService.validateTransaction(valId);
+        if (!['VALID', 'VALIDATED'].includes(String(validation?.status || '').toUpperCase())) {
+          await this.sequelize.query(
+            `UPDATE share_package_subscriptions SET status = 'failed', updated_at = NOW() WHERE uuid = :subUuid`,
+            { replacements: { subUuid } },
+          );
+          return `${frontendBase}/?package=failed#packages`;
+        }
+        const verifiedTxn = validation.bank_tran_id || validation.tran_id || valId;
+        await this.sequelize.query(
+          `UPDATE share_package_subscriptions SET transaction_number = :verifiedTxn, updated_at = NOW() WHERE uuid = :subUuid`,
+          { replacements: { verifiedTxn, subUuid } },
+        );
+      } catch (err) {
+        console.warn('SSLCommerz validation error:', (err as any)?.message || err);
+        return `${frontendBase}/?package=failed#packages`;
+      }
+    }
+
+    if (sub.status !== 'active') {
       await this.activateSubscriptionAndAutoRegisterBuyer(sub);
     }
-    return `${frontendBase}/dashboard/projects?package=success`;
+    return `${frontendBase}/?package=success&pkg=${encodeURIComponent(sub.package_name || '')}#packages`;
+  }
+
+  async handleGatewayPackageAbort(subUuid: string, reason: 'failed' | 'cancelled') {
+    const frontendBase = (this.configService?.get<string>('FRONTEND_URL') || 'http://localhost:3000').replace(/\/+$/, '');
+    if (subUuid) {
+      await this.sequelize.query(
+        `UPDATE share_package_subscriptions SET status = :reason, updated_at = NOW() WHERE uuid = :subUuid AND status = 'pending'`,
+        { replacements: { reason, subUuid } },
+      );
+    }
+    return `${frontendBase}/?package=${reason}#packages`;
   }
 
   async getAdminPackageSubscriptions() {
