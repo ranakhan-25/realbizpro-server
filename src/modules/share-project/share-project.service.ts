@@ -3056,6 +3056,10 @@ export class ShareProjectService implements OnModuleInit {
       typeof rawGuide === 'string' && rawGuide.startsWith('data:image')
         ? `/realbizpro/api/v1/share-project/public/packages/${r.uuid}/bkash-guide`
         : rawGuide;
+    const rawExtra = r.extra_features ?? r.extraFeatures;
+    const extraFeatures = Array.isArray(rawExtra)
+      ? rawExtra.map((item) => String(item || '').trim()).filter(Boolean)
+      : [];
     return {
       id: Number(r.id),
       uuid: r.uuid,
@@ -3066,6 +3070,7 @@ export class ShareProjectService implements OnModuleInit {
       canCompare: Boolean(r.can_compare ?? r.canCompare ?? true),
       canViewViewers: Boolean(r.can_view_viewers ?? r.canViewViewers ?? false),
       canViewComparers: Boolean(r.can_view_comparers ?? r.canViewComparers ?? false),
+      extraFeatures,
       paymentMethod: String(r.payment_method ?? r.paymentMethod ?? 'free_trial'),
       bkashGuideImageUrl,
       description: r.description || '',
@@ -3077,7 +3082,7 @@ export class ShareProjectService implements OnModuleInit {
   async getPublicPackages() {
     const rows = (await this.sequelize.query(
       `SELECT id, uuid, name, duration_days, price, can_favorite, can_compare, can_view_viewers, can_view_comparers,
-              payment_method,
+              extra_features, payment_method,
               CASE WHEN bkash_guide_image_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/packages/' || uuid || '/bkash-guide' ELSE COALESCE(bkash_guide_image_url, '') END AS bkash_guide_image_url,
               description, is_active, created_at
        FROM share_packages
@@ -3106,7 +3111,7 @@ export class ShareProjectService implements OnModuleInit {
   async getAdminPackages() {
     const rows = (await this.sequelize.query(
       `SELECT id, uuid, name, duration_days, price, can_favorite, can_compare, can_view_viewers, can_view_comparers,
-              payment_method,
+              extra_features, payment_method,
               CASE WHEN bkash_guide_image_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/packages/' || uuid || '/bkash-guide' ELSE COALESCE(bkash_guide_image_url, '') END AS bkash_guide_image_url,
               description, is_active, created_at
        FROM share_packages
@@ -3118,10 +3123,13 @@ export class ShareProjectService implements OnModuleInit {
 
   async createAdminPackage(body: any) {
     if (!body?.name?.trim()) throw new BadRequestException('Package name is required');
+    const extraFeatures = Array.isArray(body.extraFeatures)
+      ? body.extraFeatures.map((x: any) => String(x || '').trim()).filter(Boolean)
+      : [];
     const [created] = (await this.sequelize.query(
       `INSERT INTO share_packages
-       (name, duration_days, price, can_favorite, can_compare, can_view_viewers, can_view_comparers, payment_method, bkash_guide_image_url, description, is_active)
-       VALUES (:name, :durationDays, :price, :canFavorite, :canCompare, :canViewViewers, :canViewComparers, :paymentMethod, :bkashGuideImageUrl, :description, :isActive)
+       (name, duration_days, price, can_favorite, can_compare, can_view_viewers, can_view_comparers, extra_features, payment_method, bkash_guide_image_url, description, is_active)
+       VALUES (:name, :durationDays, :price, :canFavorite, :canCompare, :canViewViewers, :canViewComparers, :extraFeatures::jsonb, :paymentMethod, :bkashGuideImageUrl, :description, :isActive)
        RETURNING *`,
       {
         replacements: {
@@ -3132,6 +3140,7 @@ export class ShareProjectService implements OnModuleInit {
           canCompare: body.canCompare !== undefined ? Boolean(body.canCompare) : true,
           canViewViewers: Boolean(body.canViewViewers),
           canViewComparers: Boolean(body.canViewComparers),
+          extraFeatures: JSON.stringify(extraFeatures),
           paymentMethod: ['manual_bkash', 'gateway', 'free_trial'].includes(body.paymentMethod)
             ? body.paymentMethod
             : 'free_trial',
@@ -3151,6 +3160,11 @@ export class ShareProjectService implements OnModuleInit {
       { replacements: { uuid }, type: 'SELECT' as any },
     )) as any[];
     if (!existing) throw new NotFoundException('Package not found');
+    const nextExtra = Array.isArray(body.extraFeatures)
+      ? body.extraFeatures.map((x: any) => String(x || '').trim()).filter(Boolean)
+      : Array.isArray(existing.extra_features)
+        ? existing.extra_features
+        : [];
     const [updated] = (await this.sequelize.query(
       `UPDATE share_packages SET
         name = :name,
@@ -3160,6 +3174,7 @@ export class ShareProjectService implements OnModuleInit {
         can_compare = :canCompare,
         can_view_viewers = :canViewViewers,
         can_view_comparers = :canViewComparers,
+        extra_features = :extraFeatures::jsonb,
         payment_method = :paymentMethod,
         bkash_guide_image_url = :bkashGuideImageUrl,
         description = :description,
@@ -3177,6 +3192,7 @@ export class ShareProjectService implements OnModuleInit {
           canCompare: body.canCompare !== undefined ? Boolean(body.canCompare) : Boolean(existing.can_compare),
           canViewViewers: body.canViewViewers !== undefined ? Boolean(body.canViewViewers) : Boolean(existing.can_view_viewers),
           canViewComparers: body.canViewComparers !== undefined ? Boolean(body.canViewComparers) : Boolean(existing.can_view_comparers),
+          extraFeatures: JSON.stringify(nextExtra),
           paymentMethod: ['manual_bkash', 'gateway', 'free_trial'].includes(body.paymentMethod)
             ? body.paymentMethod
             : existing.payment_method,
