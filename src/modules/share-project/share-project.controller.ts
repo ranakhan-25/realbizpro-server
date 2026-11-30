@@ -1024,6 +1024,17 @@ export class ShareProjectController {
   }
 
   @Public()
+  @Get('public/site-settings/hero-slide/:index')
+  async publicHeroSlide(@Param('index') index: string, @Res() res: any) {
+    const result = await this.service.getHeroSlideImageBuffer(Number(index) || 0);
+    if (result.redirectUrl) return res.redirect(result.redirectUrl);
+    if (!result.buffer) return res.status(404).send('Not found');
+    res.setHeader('Content-Type', result.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    return res.end(result.buffer);
+  }
+
+  @Public()
   @Get('public/site-settings/logo')
   async publicSiteLogo(@Res() res: any) {
     const result = await this.service.getSiteSettingImageBuffer('site_logo_url', '/image/logo.jpeg');
@@ -1042,6 +1053,7 @@ export class ShareProjectController {
     @Body()
     body: {
       heroImageUrl?: string;
+      heroSliderImages?: string[];
       siteLogoUrl?: string;
       contactPhone?: string;
       contactEmail?: string;

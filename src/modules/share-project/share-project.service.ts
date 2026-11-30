@@ -165,6 +165,7 @@ export class ShareProjectService implements OnModuleInit {
   private siteSettingsCache: {
     data: {
       heroImageUrl: string;
+      heroSliderImages: string[];
       siteLogoUrl: string;
       contactPhone: string;
       contactEmail: string;
@@ -2942,7 +2943,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -2964,17 +2965,71 @@ export class ShareProjectService implements OnModuleInit {
       return entry.value;
     };
 
+    const heroImageUrl = resolveImg(
+      'hero_image_url',
+      '/realbizpro/api/v1/share-project/public/site-settings/hero-image',
+      '/image/images1.jpg',
+    );
+
+    let heroSliderImages: string[] = [];
+    const sliderEntry = map.get('hero_slider_images');
+    if (sliderEntry?.value) {
+      try {
+        const parsed = JSON.parse(sliderEntry.value);
+        if (Array.isArray(parsed)) {
+          heroSliderImages = parsed
+            .slice(0, 5)
+            .map((item, idx) => {
+              const s = String(item || '').trim();
+              if (!s) return '';
+              if (s.startsWith('data:image')) {
+                return `/realbizpro/api/v1/share-project/public/site-settings/hero-slide/${idx}?v=${sliderEntry.ver}`;
+              }
+              return s;
+            })
+            .filter(Boolean);
+        }
+      } catch {
+        heroSliderImages = [];
+      }
+    }
+    if (heroSliderImages.length === 0) {
+      heroSliderImages = [heroImageUrl];
+    }
+
     const data = {
-      heroImageUrl: resolveImg('hero_image_url', '/realbizpro/api/v1/share-project/public/site-settings/hero-image', '/image/images1.jpg'),
+      heroImageUrl: heroSliderImages[0] || heroImageUrl,
+      heroSliderImages,
       siteLogoUrl: resolveImg('site_logo_url', '/realbizpro/api/v1/share-project/public/site-settings/logo', '/image/logo.jpeg'),
       contactPhone: map.get('contact_phone')?.value || '01897621295',
       contactEmail: map.get('contact_email')?.value || 'malikana@gmail.com',
       contactAddress: map.get('contact_address')?.value || 'গুলশান-২, ঢাকা ১২১২, বাংলাদেশ',
       contactAddressEn: map.get('contact_address_en')?.value || 'Gulshan-2, Dhaka 1212, Bangladesh',
-      updatedAt: map.get('hero_image_url')?.updatedAt || map.get('site_logo_url')?.updatedAt || undefined,
+      updatedAt: sliderEntry?.updatedAt || map.get('hero_image_url')?.updatedAt || map.get('site_logo_url')?.updatedAt || undefined,
     };
     this.siteSettingsCache = { data, expiry: now + 30_000 };
     return data;
+  }
+
+  async getHeroSlideImageBuffer(index: number) {
+    const [row] = (await this.sequelize.query(
+      `SELECT value FROM share_site_settings WHERE key = 'hero_slider_images' LIMIT 1`,
+      { type: 'SELECT' as any },
+    )) as any[];
+    if (!row?.value) return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
+    try {
+      const parsed = JSON.parse(String(row.value));
+      const raw = Array.isArray(parsed) ? String(parsed[index] || '') : '';
+      if (!raw) return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
+      if (raw.startsWith('data:image')) {
+        const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (!match) return { buffer: null, contentType: null, redirectUrl: null };
+        return { buffer: Buffer.from(match[2], 'base64'), contentType: match[1], redirectUrl: null };
+      }
+      return { buffer: null, contentType: null, redirectUrl: raw };
+    } catch {
+      return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
+    }
   }
 
   async getSiteSettingImageBuffer(key: string, fallbackUrl: string) {
@@ -2998,12 +3053,50 @@ export class ShareProjectService implements OnModuleInit {
 
   async updateAdminSiteSettings(dto: {
     heroImageUrl?: string;
+    heroSliderImages?: string[];
     siteLogoUrl?: string;
     contactPhone?: string;
     contactEmail?: string;
     contactAddress?: string;
     contactAddressEn?: string;
   }) {
+    if (Array.isArray(dto.heroSliderImages)) {
+      let existingSlides: string[] = [];
+      const [existingRow] = (await this.sequelize.query(
+        `SELECT value FROM share_site_settings WHERE key = 'hero_slider_images' LIMIT 1`,
+        { type: 'SELECT' as any },
+      )) as any[];
+      if (existingRow?.value) {
+        try {
+          const p = JSON.parse(String(existingRow.value));
+          if (Array.isArray(p)) existingSlides = p.map((x) => String(x || ''));
+        } catch {}
+      }
+
+      const resolvedSlides = dto.heroSliderImages
+        .slice(0, 5)
+        .map((item) => {
+          const s = String(item || '').trim();
+          const m = s.match(/\/hero-slide\/(\d+)/);
+          if (m && existingSlides[Number(m[1])]) {
+            return existingSlides[Number(m[1])];
+          }
+          return s;
+        })
+        .filter(Boolean);
+
+      if (resolvedSlides.length === 0) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'hero_slider_images'`);
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES ('hero_slider_images', :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { val: JSON.stringify(resolvedSlides) } },
+        );
+      }
+    }
+
     const entries: Array<[string, string | undefined]> = [
       ['hero_image_url', dto.heroImageUrl],
       ['site_logo_url', dto.siteLogoUrl],
