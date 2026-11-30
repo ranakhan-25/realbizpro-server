@@ -1015,7 +1015,18 @@ export class ShareProjectController {
   @Public()
   @Get('public/site-settings/hero-image')
   async publicHeroImage(@Res() res: any) {
-    const result = await this.service.getHeroImageBuffer();
+    const result = await this.service.getSiteSettingImageBuffer('hero_image_url', '/image/images1.jpg');
+    if (result.redirectUrl) return res.redirect(result.redirectUrl);
+    if (!result.buffer) return res.status(404).send('Not found');
+    res.setHeader('Content-Type', result.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    return res.end(result.buffer);
+  }
+
+  @Public()
+  @Get('public/site-settings/logo')
+  async publicSiteLogo(@Res() res: any) {
+    const result = await this.service.getSiteSettingImageBuffer('site_logo_url', '/image/logo.jpeg');
     if (result.redirectUrl) return res.redirect(result.redirectUrl);
     if (!result.buffer) return res.status(404).send('Not found');
     res.setHeader('Content-Type', result.contentType || 'image/jpeg');
@@ -1027,7 +1038,122 @@ export class ShareProjectController {
   @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
   @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
   @Patch('admin/site-settings')
-  updateAdminSiteSettings(@Body('heroImageUrl') heroImageUrl?: string) {
-    return this.service.updateAdminSiteSettings({ heroImageUrl });
+  updateAdminSiteSettings(
+    @Body()
+    body: {
+      heroImageUrl?: string;
+      siteLogoUrl?: string;
+      contactPhone?: string;
+      contactEmail?: string;
+      contactAddress?: string;
+      contactAddressEn?: string;
+    },
+  ) {
+    return this.service.updateAdminSiteSettings(body);
+  }
+
+  /* ==================== PACKAGES & SUBSCRIPTIONS ==================== */
+
+  @Public()
+  @Get('public/packages')
+  getPublicPackages() {
+    return this.service.getPublicPackages();
+  }
+
+  @Public()
+  @Get('public/packages/:uuid/bkash-guide')
+  async getPackageBkashGuide(@Param('uuid', ParseUUIDPipe) uuid: string, @Res() res: any) {
+    const result = await this.service.getPackageBkashGuideBuffer(uuid);
+    if (result.redirectUrl) return res.redirect(result.redirectUrl);
+    if (!result.buffer) return res.status(404).send('Not found');
+    res.setHeader('Content-Type', result.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    return res.end(result.buffer);
+  }
+
+  @Public()
+  @Post('public/packages/:uuid/purchase')
+  purchasePackage(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Body()
+    body: {
+      buyerName: string;
+      buyerPhone: string;
+      buyerEmail: string;
+      buyerAddress?: string;
+      transactionNumber?: string;
+      userId?: number;
+    },
+  ) {
+    return this.service.purchasePackage(uuid, body);
+  }
+
+  @Public()
+  @Post('public/packages/gateway-success')
+  async gatewayPackageSuccessPost(@Query('subUuid') subUuid: string, @Res() res: any) {
+    const redirectUrl = await this.service.handleGatewayPackageSuccess(subUuid);
+    return res.redirect(redirectUrl);
+  }
+
+  @Public()
+  @Get('public/packages/gateway-success')
+  async gatewayPackageSuccessGet(@Query('subUuid') subUuid: string, @Res() res: any) {
+    const redirectUrl = await this.service.handleGatewayPackageSuccess(subUuid);
+    return res.redirect(redirectUrl);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Get('user/active-package')
+  getUserActivePackage(@Req() req: any) {
+    return this.service.getUserActivePackage(req.user.id, req.user.email);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Get('admin/packages')
+  getAdminPackages() {
+    return this.service.getAdminPackages();
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Post('admin/packages')
+  createAdminPackage(@Body() body: any) {
+    return this.service.createAdminPackage(body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Patch('admin/packages/:uuid')
+  updateAdminPackage(@Param('uuid', ParseUUIDPipe) uuid: string, @Body() body: any) {
+    return this.service.updateAdminPackage(uuid, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Delete('admin/packages/:uuid')
+  deleteAdminPackage(@Param('uuid', ParseUUIDPipe) uuid: string) {
+    return this.service.deleteAdminPackage(uuid);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Get('admin/package-subscriptions')
+  getAdminPackageSubscriptions() {
+    return this.service.getAdminPackageSubscriptions();
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Post('admin/package-subscriptions/:uuid/confirm')
+  confirmAdminPackageSubscription(@Param('uuid', ParseUUIDPipe) uuid: string) {
+    return this.service.confirmAdminPackageSubscription(uuid);
   }
 }

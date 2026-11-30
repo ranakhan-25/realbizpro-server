@@ -29,10 +29,10 @@ export class ShareUser extends BaseModel<ShareUserAttributes, ShareUserCreationA
   @Column({ type: DataType.STRING(150), allowNull: false })
   declare name: string;
 
-  @Column({ type: DataType.STRING(255), allowNull: false, unique: true })
+  @Column({ type: DataType.STRING(255), allowNull: false })
   declare email: string;
 
-  @Column({ type: DataType.STRING(20), allowNull: true, unique: true })
+  @Column({ type: DataType.STRING(20), allowNull: true })
   declare phone?: string;
 
   @Column({ type: DataType.STRING(255), allowNull: false, field: 'password_hash' })

@@ -20,14 +20,29 @@ export class LoginShareUserDto {
   @IsString()
   @MinLength(8)
   password: string;
+
+  @ApiProperty({ required: false, description: 'buyer or seller' })
+  @IsOptional()
+  @IsString()
+  userType?: string;
 }
 
 export class ForgotShareUserPasswordDto {
   @ApiProperty() @IsEmail() email: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() userType?: string;
+}
+
+export class VerifyShareUserOtpDto {
+  @ApiProperty() @IsEmail() email: string;
+  @ApiProperty() @IsString() @IsNotEmpty() otp: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() userType?: string;
 }
 
 export class ResetShareUserPasswordDto {
-  @ApiProperty() @IsString() @IsNotEmpty() token: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() token?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsEmail() email?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() otp?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() userType?: string;
   @ApiProperty({ minLength: 8 }) @IsString() @MinLength(8) password: string;
 }
 

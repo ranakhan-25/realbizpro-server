@@ -1,5 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
+import { MailerService } from '@nestjs-modules/mailer';
+import { ConfigService } from '@nestjs/config';
+import { SslcommerzService } from '../system/subscription-payments/sslcommerz.service';
 import { Op, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { ShareUser, ShareUserRole, ShareUserStatus } from '../../database/models/share-user/share-user.model';
@@ -45,6 +48,9 @@ export class ShareProjectService implements OnModuleInit {
     @InjectModel(ShareProjectFavorite) private readonly favoriteModel: typeof ShareProjectFavorite,
     private readonly sequelize: Sequelize,
     private readonly emailService: EmailService,
+    @Optional() private readonly mailerService?: MailerService,
+    @Optional() private readonly configService?: ConfigService,
+    @Optional() private readonly sslcommerzService?: SslcommerzService,
   ) {}
 
   async onModuleInit() {
@@ -156,7 +162,18 @@ export class ShareProjectService implements OnModuleInit {
   private categoryListCache = new Map<string, { data: any; expiry: number }>();
   private topOrgsCache: { data: any[]; expiry: number } | null = null;
   private orgChannelCache = new Map<number, { data: any; expiry: number }>();
-  private siteSettingsCache: { data: { heroImageUrl: string; updatedAt?: string }; expiry: number } | null = null;
+  private siteSettingsCache: {
+    data: {
+      heroImageUrl: string;
+      siteLogoUrl: string;
+      contactPhone: string;
+      contactEmail: string;
+      contactAddress: string;
+      contactAddressEn: string;
+      updatedAt?: string;
+    };
+    expiry: number;
+  } | null = null;
   private validCategoryCache = new Map<number, number>();
 
   public clearPublicCache() {
@@ -2355,7 +2372,9 @@ export class ShareProjectService implements OnModuleInit {
       attributes: ['uuid', 'name', 'code', 'location', 'allowOwnerLeadView'],
     });
 
-    const hasSellerWideAccess = Boolean(user?.allowLeadView);
+    const activePkg = await this.getUserActivePackage(ownerId, email || undefined);
+    const hasPackageViewAccess = Boolean(activePkg?.canViewViewers || activePkg?.canViewComparers);
+    const hasSellerWideAccess = Boolean(user?.allowLeadView) || hasPackageViewAccess;
     const permittedProjects = hasSellerWideAccess
       ? allOwnedProjects
       : allOwnedProjects.filter((p) => Boolean(p.allowOwnerLeadView));
@@ -2635,8 +2654,11 @@ export class ShareProjectService implements OnModuleInit {
     }
     if (!conditions.length) return { exists: false };
     const found = await this.shareUserModel.findOne({
-      where: { [Op.or]: conditions },
-      attributes: ['id', 'uuid', 'email', 'role'],
+      where: {
+        userType: 'buyer',
+        [Op.or]: conditions,
+      },
+      attributes: ['id', 'uuid', 'email', 'role', 'userType'],
     });
     return { exists: Boolean(found), role: found?.role || null };
   }
@@ -2917,34 +2939,51 @@ export class ShareProjectService implements OnModuleInit {
     if (this.siteSettingsCache && this.siteSettingsCache.expiry > now) {
       return this.siteSettingsCache.data;
     }
-    const [row] = (await this.sequelize.query(
-      `SELECT
-        CASE
-          WHEN value LIKE 'data:image%'
-            THEN '/realbizpro/api/v1/share-project/public/site-settings/hero-image?v=' || EXTRACT(EPOCH FROM updated_at)::bigint
-          ELSE COALESCE(NULLIF(value, ''), '/image/images1.jpg')
-        END AS "heroImageUrl",
-        updated_at AS "updatedAt"
-      FROM share_site_settings
-      WHERE key = 'hero_image_url'
-      LIMIT 1`,
+    const rows = (await this.sequelize.query(
+      `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
+       FROM share_site_settings
+       WHERE key IN ('hero_image_url', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en')`,
       { type: 'SELECT' as any },
     )) as any[];
+
+    const map = new Map<string, { value: string; ver: string; updatedAt: string }>();
+    for (const r of rows || []) {
+      map.set(r.key, {
+        value: String(r.value || ''),
+        ver: String(r.ver || '1'),
+        updatedAt: r.updatedAt ? String(r.updatedAt) : '',
+      });
+    }
+
+    const resolveImg = (key: string, endpointPath: string, fallback: string) => {
+      const entry = map.get(key);
+      if (!entry?.value) return fallback;
+      if (entry.value.startsWith('data:image')) {
+        return `${endpointPath}?v=${entry.ver}`;
+      }
+      return entry.value;
+    };
+
     const data = {
-      heroImageUrl: row?.heroImageUrl || '/image/images1.jpg',
-      updatedAt: row?.updatedAt ? String(row.updatedAt) : undefined,
+      heroImageUrl: resolveImg('hero_image_url', '/realbizpro/api/v1/share-project/public/site-settings/hero-image', '/image/images1.jpg'),
+      siteLogoUrl: resolveImg('site_logo_url', '/realbizpro/api/v1/share-project/public/site-settings/logo', '/image/logo.jpeg'),
+      contactPhone: map.get('contact_phone')?.value || '01897621295',
+      contactEmail: map.get('contact_email')?.value || 'malikana@gmail.com',
+      contactAddress: map.get('contact_address')?.value || 'গুলশান-২, ঢাকা ১২১২, বাংলাদেশ',
+      contactAddressEn: map.get('contact_address_en')?.value || 'Gulshan-2, Dhaka 1212, Bangladesh',
+      updatedAt: map.get('hero_image_url')?.updatedAt || map.get('site_logo_url')?.updatedAt || undefined,
     };
     this.siteSettingsCache = { data, expiry: now + 30_000 };
     return data;
   }
 
-  async getHeroImageBuffer() {
+  async getSiteSettingImageBuffer(key: string, fallbackUrl: string) {
     const [row] = (await this.sequelize.query(
-      `SELECT value FROM share_site_settings WHERE key = 'hero_image_url' LIMIT 1`,
-      { type: 'SELECT' as any },
+      `SELECT value FROM share_site_settings WHERE key = :key LIMIT 1`,
+      { replacements: { key }, type: 'SELECT' as any },
     )) as any[];
     const raw = row?.value as string | undefined;
-    if (!raw) return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
+    if (!raw) return { buffer: null, contentType: null, redirectUrl: fallbackUrl };
     if (raw.startsWith('data:image')) {
       const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
       if (!match) return { buffer: null, contentType: null, redirectUrl: null };
@@ -2957,17 +2996,37 @@ export class ShareProjectService implements OnModuleInit {
     return { buffer: null, contentType: null, redirectUrl: raw };
   }
 
-  async updateAdminSiteSettings(dto: { heroImageUrl?: string }) {
-    const val = (dto.heroImageUrl || '').trim();
-    if (!val) {
-      await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'hero_image_url'`);
-    } else {
-      await this.sequelize.query(
-        `INSERT INTO share_site_settings (key, value, updated_at)
-         VALUES ('hero_image_url', :val, NOW())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-        { replacements: { val } },
-      );
+  async updateAdminSiteSettings(dto: {
+    heroImageUrl?: string;
+    siteLogoUrl?: string;
+    contactPhone?: string;
+    contactEmail?: string;
+    contactAddress?: string;
+    contactAddressEn?: string;
+  }) {
+    const entries: Array<[string, string | undefined]> = [
+      ['hero_image_url', dto.heroImageUrl],
+      ['site_logo_url', dto.siteLogoUrl],
+      ['contact_phone', dto.contactPhone],
+      ['contact_email', dto.contactEmail],
+      ['contact_address', dto.contactAddress],
+      ['contact_address_en', dto.contactAddressEn],
+    ];
+    for (const [key, raw] of entries) {
+      if (raw === undefined) continue;
+      const val = raw.trim();
+      if (!val) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = :key`, {
+          replacements: { key },
+        });
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES (:key, :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { key, val } },
+        );
+      }
     }
     this.siteSettingsCache = null;
     return this.getPublicSiteSettings();
@@ -2987,5 +3046,401 @@ export class ShareProjectService implements OnModuleInit {
       { replacements: { userId } },
     );
     return { success: true };
+  }
+
+  /* ==================== PACKAGES & SUBSCRIPTIONS ==================== */
+
+  private mapPackageRow(r: any) {
+    const rawGuide = r.bkash_guide_image_url || r.bkashGuideImageUrl || '';
+    const bkashGuideImageUrl =
+      typeof rawGuide === 'string' && rawGuide.startsWith('data:image')
+        ? `/realbizpro/api/v1/share-project/public/packages/${r.uuid}/bkash-guide`
+        : rawGuide;
+    return {
+      id: Number(r.id),
+      uuid: r.uuid,
+      name: r.name,
+      durationDays: Number(r.duration_days ?? r.durationDays ?? 30),
+      price: Number(r.price ?? 0),
+      canFavorite: Boolean(r.can_favorite ?? r.canFavorite ?? true),
+      canCompare: Boolean(r.can_compare ?? r.canCompare ?? true),
+      canViewViewers: Boolean(r.can_view_viewers ?? r.canViewViewers ?? false),
+      canViewComparers: Boolean(r.can_view_comparers ?? r.canViewComparers ?? false),
+      paymentMethod: String(r.payment_method ?? r.paymentMethod ?? 'free_trial'),
+      bkashGuideImageUrl,
+      description: r.description || '',
+      isActive: Boolean(r.is_active ?? r.isActive ?? true),
+      createdAt: r.created_at || r.createdAt,
+    };
+  }
+
+  async getPublicPackages() {
+    const rows = (await this.sequelize.query(
+      `SELECT id, uuid, name, duration_days, price, can_favorite, can_compare, can_view_viewers, can_view_comparers,
+              payment_method,
+              CASE WHEN bkash_guide_image_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/packages/' || uuid || '/bkash-guide' ELSE COALESCE(bkash_guide_image_url, '') END AS bkash_guide_image_url,
+              description, is_active, created_at
+       FROM share_packages
+       WHERE is_active = true
+       ORDER BY duration_days ASC, price ASC, id ASC`,
+      { type: 'SELECT' as any },
+    )) as any[];
+    return (rows || []).map((r) => this.mapPackageRow(r));
+  }
+
+  async getPackageBkashGuideBuffer(uuid: string) {
+    const [row] = (await this.sequelize.query(
+      `SELECT bkash_guide_image_url FROM share_packages WHERE uuid = :uuid LIMIT 1`,
+      { replacements: { uuid }, type: 'SELECT' as any },
+    )) as any[];
+    const raw = row?.bkash_guide_image_url as string | undefined;
+    if (!raw) return { buffer: null, contentType: null, redirectUrl: null };
+    if (raw.startsWith('data:image')) {
+      const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) return { buffer: null, contentType: null, redirectUrl: null };
+      return { buffer: Buffer.from(match[2], 'base64'), contentType: match[1], redirectUrl: null };
+    }
+    return { buffer: null, contentType: null, redirectUrl: raw };
+  }
+
+  async getAdminPackages() {
+    const rows = (await this.sequelize.query(
+      `SELECT id, uuid, name, duration_days, price, can_favorite, can_compare, can_view_viewers, can_view_comparers,
+              payment_method,
+              CASE WHEN bkash_guide_image_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/packages/' || uuid || '/bkash-guide' ELSE COALESCE(bkash_guide_image_url, '') END AS bkash_guide_image_url,
+              description, is_active, created_at
+       FROM share_packages
+       ORDER BY id DESC`,
+      { type: 'SELECT' as any },
+    )) as any[];
+    return (rows || []).map((r) => this.mapPackageRow(r));
+  }
+
+  async createAdminPackage(body: any) {
+    if (!body?.name?.trim()) throw new BadRequestException('Package name is required');
+    const [created] = (await this.sequelize.query(
+      `INSERT INTO share_packages
+       (name, duration_days, price, can_favorite, can_compare, can_view_viewers, can_view_comparers, payment_method, bkash_guide_image_url, description, is_active)
+       VALUES (:name, :durationDays, :price, :canFavorite, :canCompare, :canViewViewers, :canViewComparers, :paymentMethod, :bkashGuideImageUrl, :description, :isActive)
+       RETURNING *`,
+      {
+        replacements: {
+          name: body.name.trim(),
+          durationDays: Number(body.durationDays || 30),
+          price: Number(body.price || 0),
+          canFavorite: body.canFavorite !== undefined ? Boolean(body.canFavorite) : true,
+          canCompare: body.canCompare !== undefined ? Boolean(body.canCompare) : true,
+          canViewViewers: Boolean(body.canViewViewers),
+          canViewComparers: Boolean(body.canViewComparers),
+          paymentMethod: ['manual_bkash', 'gateway', 'free_trial'].includes(body.paymentMethod)
+            ? body.paymentMethod
+            : 'free_trial',
+          bkashGuideImageUrl: body.bkashGuideImageUrl || null,
+          description: body.description || '',
+          isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+        },
+        type: 'SELECT' as any,
+      },
+    )) as any[];
+    return this.mapPackageRow(created);
+  }
+
+  async updateAdminPackage(uuid: string, body: any) {
+    const [existing] = (await this.sequelize.query(
+      `SELECT * FROM share_packages WHERE uuid = :uuid LIMIT 1`,
+      { replacements: { uuid }, type: 'SELECT' as any },
+    )) as any[];
+    if (!existing) throw new NotFoundException('Package not found');
+    const [updated] = (await this.sequelize.query(
+      `UPDATE share_packages SET
+        name = :name,
+        duration_days = :durationDays,
+        price = :price,
+        can_favorite = :canFavorite,
+        can_compare = :canCompare,
+        can_view_viewers = :canViewViewers,
+        can_view_comparers = :canViewComparers,
+        payment_method = :paymentMethod,
+        bkash_guide_image_url = :bkashGuideImageUrl,
+        description = :description,
+        is_active = :isActive,
+        updated_at = NOW()
+       WHERE uuid = :uuid
+       RETURNING *`,
+      {
+        replacements: {
+          uuid,
+          name: body.name !== undefined ? String(body.name).trim() : existing.name,
+          durationDays: body.durationDays !== undefined ? Number(body.durationDays) : Number(existing.duration_days),
+          price: body.price !== undefined ? Number(body.price) : Number(existing.price),
+          canFavorite: body.canFavorite !== undefined ? Boolean(body.canFavorite) : Boolean(existing.can_favorite),
+          canCompare: body.canCompare !== undefined ? Boolean(body.canCompare) : Boolean(existing.can_compare),
+          canViewViewers: body.canViewViewers !== undefined ? Boolean(body.canViewViewers) : Boolean(existing.can_view_viewers),
+          canViewComparers: body.canViewComparers !== undefined ? Boolean(body.canViewComparers) : Boolean(existing.can_view_comparers),
+          paymentMethod: ['manual_bkash', 'gateway', 'free_trial'].includes(body.paymentMethod)
+            ? body.paymentMethod
+            : existing.payment_method,
+          bkashGuideImageUrl:
+            body.bkashGuideImageUrl !== undefined && !String(body.bkashGuideImageUrl).includes('/bkash-guide')
+              ? body.bkashGuideImageUrl || null
+              : existing.bkash_guide_image_url,
+          description: body.description !== undefined ? String(body.description) : existing.description,
+          isActive: body.isActive !== undefined ? Boolean(body.isActive) : Boolean(existing.is_active),
+        },
+        type: 'SELECT' as any,
+      },
+    )) as any[];
+    return this.mapPackageRow(updated);
+  }
+
+  async deleteAdminPackage(uuid: string) {
+    await this.sequelize.query(`DELETE FROM share_packages WHERE uuid = :uuid`, { replacements: { uuid } });
+    return { message: 'Package deleted successfully' };
+  }
+
+  async getUserActivePackage(userId: number, email?: string) {
+    const cleanEmail = email?.trim().toLowerCase() || null;
+    const [row] = (await this.sequelize.query(
+      `SELECT s.*, p.can_favorite, p.can_compare, p.can_view_viewers, p.can_view_comparers
+       FROM share_package_subscriptions s
+       JOIN share_packages p ON p.id = s.package_id
+       WHERE s.status = 'active'
+         AND s.expires_at > NOW()
+         AND (s.user_id = :userId ${cleanEmail ? 'OR LOWER(s.buyer_email) = :cleanEmail' : ''})
+       ORDER BY s.expires_at DESC
+       LIMIT 1`,
+      { replacements: { userId, ...(cleanEmail ? { cleanEmail } : {}) }, type: 'SELECT' as any },
+    )) as any[];
+    if (!row) return null;
+    return {
+      uuid: row.uuid,
+      packageId: Number(row.package_id),
+      packageName: row.package_name,
+      durationDays: Number(row.duration_days),
+      price: Number(row.price),
+      canFavorite: Boolean(row.can_favorite),
+      canCompare: Boolean(row.can_compare),
+      canViewViewers: Boolean(row.can_view_viewers),
+      canViewComparers: Boolean(row.can_view_comparers),
+      startsAt: row.starts_at,
+      expiresAt: row.expires_at,
+      status: row.status,
+    };
+  }
+
+  private async activateSubscriptionAndAutoRegisterBuyer(sub: any) {
+    const durationDays = Math.max(1, Number(sub.duration_days || 30));
+    let linkedUserId = sub.user_id ? Number(sub.user_id) : null;
+    const cleanEmail = String(sub.buyer_email || '').trim().toLowerCase();
+    const cleanPhone = String(sub.buyer_phone || '').trim();
+    const cleanName = String(sub.buyer_name || 'Buyer').trim();
+    let autoCreated = false;
+
+    if (!linkedUserId && cleanEmail) {
+      const existingBuyer = await this.shareUserModel.findOne({
+        where: {
+          userType: 'buyer',
+          [Op.or]: [
+            Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail),
+            ...(cleanPhone ? [{ phone: cleanPhone }] : []),
+          ],
+        },
+        attributes: ['id', 'email', 'allowLeadView'],
+      });
+
+      if (existingBuyer) {
+        linkedUserId = Number(existingBuyer.id);
+        await existingBuyer.update({ allowLeadView: true } as any);
+      } else {
+        const plainPassword = `Mk${Math.random().toString(36).slice(2, 8)}${Math.floor(10 + Math.random() * 89)}`;
+        const passwordHash = await argon2.hash(plainPassword, { timeCost: 2, memoryCost: 16384 });
+        const createdUser = await this.shareUserModel.create({
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone || null,
+          passwordHash,
+          role: ShareUserRole.OWNER,
+          userType: 'buyer',
+          status: ShareUserStatus.ACTIVE,
+          emailVerified: true,
+          allowLeadView: true,
+          profile: {
+            role: 'buyer',
+            presentAddress: sub.buyer_address || '',
+          },
+        } as any);
+        linkedUserId = Number(createdUser.id);
+        autoCreated = true;
+
+        const frontendBase = (this.configService?.get<string>('FRONTEND_URL') || 'http://localhost:3000').replace(/\/+$/, '');
+        const loginUrl = `${frontendBase}/login`;
+        if (this.mailerService) {
+          try {
+            await this.mailerService.sendMail({
+              to: cleanEmail,
+              subject: `মালিকানা (Malikana) - ${sub.package_name} প্যাকেজ অ্যাক্টিভ হয়েছে ও বায়ার একাউন্ট তৈরি হয়েছে`,
+              html: `
+                <div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px">
+                  <h2 style="color:#059669;margin-top:0">অভিনন্দন ${cleanName}!</h2>
+                  <p>আপনার <strong>${sub.package_name}</strong> (${durationDays} দিন) প্যাকেজটি সফলভাবে চালু হয়েছে এবং আপনার বায়ার (Buyer) অ্যাকাউন্ট তৈরি করা হয়েছে।</p>
+                  <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin:16px 0">
+                    <p style="margin:4px 0"><strong>Login URL:</strong> <a href="${loginUrl}">${loginUrl}</a></p>
+                    <p style="margin:4px 0"><strong>Username / Email:</strong> ${cleanEmail}</p>
+                    <p style="margin:4px 0"><strong>Password:</strong> <code style="background:#ecfdf5;color:#047857;padding:2px 6px;border-radius:6px">${plainPassword}</code></p>
+                  </div>
+                  <p style="color:#64748b;font-size:12px">লগইন করার পর প্রোফাইল থেকে পাসওয়ার্ড পরিবর্তন করে নিতে পারবেন।</p>
+                </div>
+              `,
+            });
+          } catch (err) {
+            console.warn('Package welcome email failed (SMTP fallback):', (err as any)?.message || err);
+          }
+        }
+      }
+    } else if (linkedUserId) {
+      await this.shareUserModel.update({ allowLeadView: true } as any, { where: { id: linkedUserId } });
+    }
+
+    const [updatedSub] = (await this.sequelize.query(
+      `UPDATE share_package_subscriptions
+       SET status = 'active',
+           user_id = COALESCE(:linkedUserId, user_id),
+           starts_at = NOW(),
+           expires_at = NOW() + (:durationDays || ' days')::interval,
+           updated_at = NOW()
+       WHERE uuid = :uuid
+       RETURNING *`,
+      {
+        replacements: { uuid: sub.uuid, linkedUserId, durationDays },
+        type: 'SELECT' as any,
+      },
+    )) as any[];
+
+    return { subscription: updatedSub, autoCreatedBuyer: autoCreated };
+  }
+
+  async purchasePackage(
+    packageUuid: string,
+    body: {
+      buyerName: string;
+      buyerPhone: string;
+      buyerEmail: string;
+      buyerAddress?: string;
+      transactionNumber?: string;
+      userId?: number;
+    },
+  ) {
+    if (!body?.buyerName?.trim() || !body?.buyerPhone?.trim() || !body?.buyerEmail?.trim()) {
+      throw new BadRequestException('Name, Phone, and Email are required');
+    }
+    const [pkg] = (await this.sequelize.query(
+      `SELECT * FROM share_packages WHERE uuid = :packageUuid AND is_active = true LIMIT 1`,
+      { replacements: { packageUuid }, type: 'SELECT' as any },
+    )) as any[];
+    if (!pkg) throw new NotFoundException('Package not found');
+
+    const method = String(pkg.payment_method || 'free_trial');
+    if (method === 'manual_bkash' && !body.transactionNumber?.trim()) {
+      throw new BadRequestException('বিকাশ ট্রানজেকশন নম্বর (Transaction Number) দিতে হবে।');
+    }
+
+    const [sub] = (await this.sequelize.query(
+      `INSERT INTO share_package_subscriptions
+       (package_id, package_name, duration_days, price, payment_method, transaction_number, buyer_name, buyer_phone, buyer_email, buyer_address, user_id, status)
+       VALUES (:packageId, :packageName, :durationDays, :price, :paymentMethod, :transactionNumber, :buyerName, :buyerPhone, :buyerEmail, :buyerAddress, :userId, 'pending')
+       RETURNING *`,
+      {
+        replacements: {
+          packageId: pkg.id,
+          packageName: pkg.name,
+          durationDays: Number(pkg.duration_days),
+          price: Number(pkg.price),
+          paymentMethod: method,
+          transactionNumber: body.transactionNumber?.trim() || null,
+          buyerName: body.buyerName.trim(),
+          buyerPhone: body.buyerPhone.trim(),
+          buyerEmail: body.buyerEmail.trim().toLowerCase(),
+          buyerAddress: body.buyerAddress?.trim() || null,
+          userId: body.userId ? Number(body.userId) : null,
+        },
+        type: 'SELECT' as any,
+      },
+    )) as any[];
+
+    if (method === 'free_trial') {
+      const activated = await this.activateSubscriptionAndAutoRegisterBuyer(sub);
+      return {
+        status: 'active',
+        message: 'ফ্রি ট্রায়াল প্যাকেজ সফলভাবে চালু হয়েছে!',
+        subscription: activated.subscription,
+        autoCreatedBuyer: activated.autoCreatedBuyer,
+      };
+    }
+
+    if (method === 'gateway' && this.sslcommerzService) {
+      const apiBase = (this.configService?.get<string>('BACKEND_DOMAIN') || 'http://localhost:5002').replace(/\/+$/, '');
+      const frontendBase = (this.configService?.get<string>('FRONTEND_URL') || 'http://localhost:3000').replace(/\/+$/, '');
+      const res = await this.sslcommerzService.initPayment({
+        totalAmount: Math.max(10, Number(pkg.price || 10)),
+        tranId: `PKG-${sub.id}-${Date.now()}`,
+        successUrl: `${apiBase}/realbizpro/api/v1/share-project/public/packages/gateway-success?subUuid=${sub.uuid}`,
+        failUrl: `${frontendBase}/projects?package=failed`,
+        cancelUrl: `${frontendBase}/projects?package=cancelled`,
+        ipnUrl: `${apiBase}/realbizpro/api/v1/share-project/public/packages/gateway-success?subUuid=${sub.uuid}`,
+        customerName: body.buyerName.trim(),
+        customerEmail: body.buyerEmail.trim(),
+        customerPhone: body.buyerPhone.trim(),
+        customerAddress: body.buyerAddress?.trim() || 'Dhaka',
+        productName: pkg.name,
+      });
+      if (res.success && res.gatewayUrl) {
+        return {
+          status: 'redirect',
+          paymentUrl: res.gatewayUrl,
+          subscription: sub,
+        };
+      }
+      throw new BadRequestException(res.error || 'Could not initiate payment gateway');
+    }
+
+    return {
+      status: 'pending',
+      message: 'আপনার বিকাশ পেমেন্ট তথ্য জমা হয়েছে। এডমিন কনফার্ম করলেই প্যাকেজটি চালু হবে।',
+      subscription: sub,
+    };
+  }
+
+  async handleGatewayPackageSuccess(subUuid: string) {
+    const frontendBase = (this.configService?.get<string>('FRONTEND_URL') || 'http://localhost:3000').replace(/\/+$/, '');
+    if (!subUuid) return `${frontendBase}/projects?package=failed`;
+    const [sub] = (await this.sequelize.query(
+      `SELECT * FROM share_package_subscriptions WHERE uuid = :subUuid LIMIT 1`,
+      { replacements: { subUuid }, type: 'SELECT' as any },
+    )) as any[];
+    if (sub && sub.status !== 'active') {
+      await this.activateSubscriptionAndAutoRegisterBuyer(sub);
+    }
+    return `${frontendBase}/dashboard/projects?package=success`;
+  }
+
+  async getAdminPackageSubscriptions() {
+    const rows = (await this.sequelize.query(
+      `SELECT * FROM share_package_subscriptions ORDER BY created_at DESC LIMIT 200`,
+      { type: 'SELECT' as any },
+    )) as any[];
+    return rows || [];
+  }
+
+  async confirmAdminPackageSubscription(uuid: string) {
+    const [sub] = (await this.sequelize.query(
+      `SELECT * FROM share_package_subscriptions WHERE uuid = :uuid LIMIT 1`,
+      { replacements: { uuid }, type: 'SELECT' as any },
+    )) as any[];
+    if (!sub) throw new NotFoundException('Subscription not found');
+    const res = await this.activateSubscriptionAndAutoRegisterBuyer(sub);
+    return {
+      message: 'প্যাকেজ সফলভাবে কনফার্ম ও অ্যাক্টিভ করা হয়েছে।',
+      ...res,
+    };
   }
 }

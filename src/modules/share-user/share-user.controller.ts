@@ -15,6 +15,7 @@ import {
   ResetShareUserPasswordDto,
   UpdateShareUserProfileDto,
   VerifyShareUserEmailDto,
+  VerifyShareUserOtpDto,
 } from './dto/share-user-auth.dto';
 
 class AdminUpdateShareUserDto {
@@ -34,6 +35,7 @@ export class ShareUserController {
   @Public() @Post('super-admin/register') registerSuperAdmin(@Body() dto: RegisterShareUserDto) { return this.service.registerSuperAdmin(dto); }
   @Public() @Post('login') login(@Body() dto: LoginShareUserDto) { return this.service.login(dto); }
   @Public() @Post('forgot-password') forgotPassword(@Body() dto: ForgotShareUserPasswordDto) { return this.service.forgotPassword(dto); }
+  @Public() @Post('verify-otp') verifyOtp(@Body() dto: VerifyShareUserOtpDto) { return this.service.verifyOtp(dto); }
   @Public() @Post('reset-password') resetPassword(@Body() dto: ResetShareUserPasswordDto) { return this.service.resetPassword(dto); }
   @Public() @Post('verify-email') verifyEmail(@Body() dto: VerifyShareUserEmailDto) { return this.service.verifyEmail(dto); }
   @Public() @Post('refresh') refresh(@Body() dto: RefreshShareUserTokenDto) { return this.service.refresh(dto); }
@@ -45,7 +47,7 @@ export class ShareUserController {
   @ApiBearerAuth() @UseGuards(ShareUserAuthGuard) @Patch('profile')
   updateProfile(@Req() req: any, @Body() dto: UpdateShareUserProfileDto) { return this.service.updateProfile(req.user.id, dto); }
   @ApiBearerAuth() @UseGuards(ShareUserAuthGuard) @Post('change-password')
-  changePassword(@Req() req: any, @Body() dto: ChangeShareUserPasswordDto) { return this.service.changePassword(req.user.id, dto); }
+  changePassword(@Req() req: any, @Body() dto: ChangeShareUserPasswordDto) { return this.service.changePassword(req.user, dto); }
 
   @ApiBearerAuth() @UseGuards(ShareUserAuthGuard) @Get('wishlist')
   getWishlist(@Req() req: any) { return this.service.getWishlist(req.user.id); }

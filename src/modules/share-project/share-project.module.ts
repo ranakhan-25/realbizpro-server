@@ -20,6 +20,7 @@ import { ShareProjectFavorite } from '../../database/models/share-project/share-
 import { SysUser } from '../../database/models/system/sys_user.model';
 import { ShareProjectController } from './share-project.controller';
 import { ShareProjectService } from './share-project.service';
+import { SslcommerzService } from '../system/subscription-payments/sslcommerz.service';
 
 @Module({
   imports: [
@@ -43,7 +44,7 @@ import { ShareProjectService } from './share-project.service';
     ]),
   ],
   controllers: [ShareProjectController],
-  providers: [ShareProjectService, ShareUserAuthGuard, ShareUserRoleGuard],
+  providers: [ShareProjectService, ShareUserAuthGuard, ShareUserRoleGuard, SslcommerzService],
   exports: [ShareProjectService],
 })
 export class ShareProjectModule {}

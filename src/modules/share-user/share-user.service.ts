@@ -1,10 +1,12 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/sequelize';
+import { MailerService } from '@nestjs-modules/mailer';
 import * as argon2 from 'argon2';
+import * as bcrypt from 'bcrypt';
 import { randomBytes, createHash } from 'crypto';
-import { Op } from 'sequelize';
+import { Op, Sequelize } from 'sequelize';
 import { ShareUser, ShareUserRole, ShareUserStatus } from '../../database/models/share-user/share-user.model';
 import { SysUser } from '../../database/models/system/sys_user.model';
 import {
@@ -16,6 +18,7 @@ import {
   ResetShareUserPasswordDto,
   UpdateShareUserProfileDto,
   VerifyShareUserEmailDto,
+  VerifyShareUserOtpDto,
 } from './dto/share-user-auth.dto';
 
 @Injectable()
@@ -25,7 +28,14 @@ export class ShareUserService {
     @InjectModel(SysUser) private readonly sysUserModel: typeof SysUser,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @Optional() private readonly mailerService?: MailerService,
   ) {}
+
+  private normalizeUserType(raw?: string): 'buyer' | 'seller' {
+    const val = String(raw || '').trim().toLowerCase();
+    if (val === 'buyer' || val === 'investor') return 'buyer';
+    return 'seller';
+  }
 
   private get secret() {
     return this.configService.get<string>('SHARE_PROJECT_JWT_SECRET') || 'share-project-development-secret';
@@ -74,20 +84,33 @@ export class ShareUserService {
   }
 
   async register(dto: RegisterShareUserDto) {
+    const normalizedType = this.normalizeUserType(dto.userType);
+    const cleanEmail = dto.email.trim().toLowerCase();
+    const cleanPhone = dto.phone?.trim() || undefined;
     const existing = await this.userModel.findOne({
-      where: { [Op.or]: [{ email: dto.email }, ...(dto.phone ? [{ phone: dto.phone }] : [])] },
+      where: {
+        userType: normalizedType,
+        [Op.or]: [
+          Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail),
+          ...(cleanPhone ? [{ phone: cleanPhone }] : []),
+        ],
+      },
       attributes: ['id'],
     });
-    if (existing) throw new ConflictException('A Share User with this email or phone already exists');
+    if (existing) {
+      throw new ConflictException(
+        `A ${normalizedType === 'buyer' ? 'Buyer' : 'Seller'} account with this email or phone already exists`,
+      );
+    }
     const passwordHash = await argon2.hash(dto.password, { timeCost: 2, memoryCost: 16384 });
     const verificationToken = randomBytes(32).toString('hex');
     const user = await this.userModel.create({
       name: dto.name,
-      email: dto.email,
-      phone: dto.phone,
+      email: cleanEmail,
+      phone: cleanPhone,
       passwordHash,
       role: ShareUserRole.OWNER,
-      userType: dto.userType || 'seller',
+      userType: normalizedType,
       profile: dto.profile || {},
       status: ShareUserStatus.PENDING,
       emailVerified: false,
@@ -98,16 +121,17 @@ export class ShareUserService {
 
   async login(dto: LoginShareUserDto) {
     const identifier = (dto.email || '').trim();
-    const where = identifier.includes('@')
-      ? { email: identifier }
+    const requestedType = dto.userType ? this.normalizeUserType(dto.userType) : null;
+    const where: any = identifier.includes('@')
+      ? Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), identifier.toLowerCase())
       : {
           [Op.or]: [
-            { email: identifier },
+            Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), identifier.toLowerCase()),
             { name: identifier },
             ...(identifier ? [{ phone: identifier }] : []),
           ],
         };
-    const user = await this.userModel.findOne({
+    const candidates = await this.userModel.findAll({
       where,
       attributes: [
         'id',
@@ -127,8 +151,29 @@ export class ShareUserService {
         'createdAt',
       ],
     });
-    if (!user || user.status === ShareUserStatus.BLOCKED) throw new UnauthorizedException('Invalid credentials');
-    if (!(await argon2.verify(user.passwordHash, dto.password))) throw new UnauthorizedException('Invalid credentials');
+    const ordered = requestedType
+      ? [
+          ...candidates.filter((u) => this.normalizeUserType((u as any).userType) === requestedType),
+          ...candidates.filter((u) => this.normalizeUserType((u as any).userType) !== requestedType),
+        ]
+      : candidates;
+    let user: ShareUser | null = null;
+    for (const candidate of ordered) {
+      if (candidate.status === ShareUserStatus.BLOCKED) continue;
+      if (await argon2.verify(candidate.passwordHash, dto.password)) {
+        if (
+          requestedType &&
+          ordered.some((c) => this.normalizeUserType((c as any).userType) === requestedType) &&
+          this.normalizeUserType((candidate as any).userType) !== requestedType &&
+          candidate.role !== ShareUserRole.SUPER_ADMIN
+        ) {
+          continue;
+        }
+        user = candidate;
+        break;
+      }
+    }
+    if (!user) throw new UnauthorizedException('Invalid credentials');
     if (user.email === 'owner@shareproject.com' && user.role !== ShareUserRole.OWNER) {
       await this.userModel.update({ role: ShareUserRole.OWNER }, { where: { id: user.id } });
       user.role = ShareUserRole.OWNER;
@@ -144,19 +189,98 @@ export class ShareUserService {
   }
 
   async forgotPassword(dto: ForgotShareUserPasswordDto) {
-    const user = await this.userModel.findOne({ where: { email: dto.email } });
-    if (!user) return { message: 'If the account exists, reset instructions have been sent.' };
-    const token = randomBytes(32).toString('hex');
-    await user.update({ passwordResetTokenHash: this.hashToken(token), passwordResetExpiresAt: new Date(Date.now() + 30 * 60 * 1000) });
-    return { message: 'If the account exists, reset instructions have been sent.', resetToken: process.env.NODE_ENV === 'production' ? undefined : token };
+    const cleanEmail = dto.email.trim().toLowerCase();
+    const normalizedType = this.normalizeUserType(dto.userType);
+    const user = await this.userModel.findOne({
+      where: {
+        userType: normalizedType,
+        [Op.and]: [Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail)],
+      },
+    });
+    if (!user) {
+      throw new NotFoundException(
+        normalizedType === 'buyer'
+          ? 'এই ইমেইলে কোনো বায়ার (Buyer) অ্যাকাউন্ট পাওয়া যায়নি।'
+          : 'এই ইমেইলে কোনো সেলার (Seller) অ্যাকাউন্ট পাওয়া যায়নি।',
+      );
+    }
+    const otp = String(Math.floor(1000 + Math.random() * 9000));
+    const expiresAt = new Date(Date.now() + 3 * 60 * 1000);
+    await user.update({
+      passwordResetTokenHash: this.hashToken(`${normalizedType}:${cleanEmail}:${otp}`),
+      passwordResetExpiresAt: expiresAt,
+    });
+
+    if (this.mailerService) {
+      try {
+        await this.mailerService.sendMail({
+          to: user.email,
+          subject: 'মালিকানা (Malikana) - Password Reset OTP',
+          html: `
+            <div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px">
+              <h2 style="color:#0f172a;margin-top:0">Password Reset OTP (${normalizedType === 'buyer' ? 'Buyer' : 'Seller'} Account)</h2>
+              <p style="color:#475569">আপনার পাসওয়ার্ড রিসেট করার ৪-ডিজিটের OTP কোড:</p>
+              <div style="font-size:32px;font-weight:800;letter-spacing:10px;color:#059669;background:#ecfdf5;padding:16px 24px;border-radius:12px;text-align:center;margin:16px 0">${otp}</div>
+              <p style="color:#dc2626;font-weight:600">গুরুত্বপূর্ণ: এই OTP কোডটি ৩ মিনিট পর এক্সপায়ার হয়ে যাবে (Expires in 3 minutes)।</p>
+              <p style="color:#64748b;font-size:12px">আপনি যদি এই অনুরোধ না করে থাকেন, তাহলে ইমেইলটি উপেক্ষা করুন।</p>
+            </div>
+          `,
+        });
+      } catch (err) {
+        console.warn('Could not send OTP email (SMTP fallback):', (err as any)?.message || err);
+      }
+    }
+
+    return {
+      message: 'আপনার ইমেইলে ৪ ডিজিটের OTP পাঠানো হয়েছে। কোডটি ৩ মিনিটের মধ্যে ব্যবহার করুন।',
+      expiresInSeconds: 180,
+      ...(process.env.NODE_ENV !== 'production' ? { devOtp: otp } : {}),
+    };
+  }
+
+  async verifyOtp(dto: VerifyShareUserOtpDto) {
+    const cleanEmail = dto.email.trim().toLowerCase();
+    const normalizedType = this.normalizeUserType(dto.userType);
+    const hash = this.hashToken(`${normalizedType}:${cleanEmail}:${dto.otp.trim()}`);
+    const user = await this.userModel.findOne({
+      where: {
+        userType: normalizedType,
+        passwordResetTokenHash: hash,
+      },
+      attributes: ['id', 'passwordResetExpiresAt'],
+    });
+    if (!user || !user.passwordResetExpiresAt || user.passwordResetExpiresAt < new Date()) {
+      throw new BadRequestException('OTP কোডটি ভুল অথবা ৩ মিনিটের মেয়াদ শেষ হয়ে গেছে।');
+    }
+    return { valid: true, message: 'OTP verified successfully' };
   }
 
   async resetPassword(dto: ResetShareUserPasswordDto) {
-    const hash = this.hashToken(dto.token);
-    const user = await this.userModel.findOne({ where: { passwordResetTokenHash: hash } });
-    if (!user || !user.passwordResetExpiresAt || user.passwordResetExpiresAt < new Date()) throw new BadRequestException('Reset token is invalid or expired');
-    await user.update({ passwordHash: await argon2.hash(dto.password), passwordResetTokenHash: null, passwordResetExpiresAt: null });
-    return { message: 'Password reset successful' };
+    let user: ShareUser | null = null;
+    if (dto.email && dto.otp) {
+      const cleanEmail = dto.email.trim().toLowerCase();
+      const normalizedType = this.normalizeUserType(dto.userType);
+      const hash = this.hashToken(`${normalizedType}:${cleanEmail}:${dto.otp.trim()}`);
+      user = await this.userModel.findOne({
+        where: {
+          userType: normalizedType,
+          passwordResetTokenHash: hash,
+        },
+      });
+    } else if (dto.token) {
+      const hash = this.hashToken(dto.token);
+      user = await this.userModel.findOne({ where: { passwordResetTokenHash: hash } });
+    }
+    if (!user || !user.passwordResetExpiresAt || user.passwordResetExpiresAt < new Date()) {
+      throw new BadRequestException('OTP/Reset token ভুল অথবা ৩ মিনিটের মেয়াদ শেষ হয়ে গেছে।');
+    }
+    await user.update({
+      passwordHash: await argon2.hash(dto.password),
+      passwordResetTokenHash: null,
+      passwordResetExpiresAt: null,
+      refreshTokenHash: null,
+    });
+    return { message: 'পাসওয়ার্ড সফলভাবে আপডেট হয়েছে। এখন নতুন পাসওয়ার্ড দিয়ে লগইন করুন।' };
   }
 
   async verifyEmail(dto: VerifyShareUserEmailDto) {
@@ -195,7 +319,25 @@ export class ShareUserService {
     return this.safeUser(user);
   }
 
-  async changePassword(userId: number, dto: ChangeShareUserPasswordDto) {
+  async changePassword(authUser: { id: number; email?: string; authType?: string } | number, dto: ChangeShareUserPasswordDto) {
+    const userId = typeof authUser === 'number' ? authUser : authUser.id;
+    const authType = typeof authUser === 'object' ? authUser.authType : 'share-user';
+    const authEmail = typeof authUser === 'object' ? authUser.email : undefined;
+
+    if (authType === 'realbiz-admin' && authEmail) {
+      const sysUser = await this.sysUserModel.findOne({ where: { email: authEmail } });
+      if (!sysUser) throw new NotFoundException('Admin user not found');
+      const ok = await bcrypt.compare(dto.currentPassword, sysUser.password).catch(() => false);
+      if (!ok) throw new BadRequestException('Current password is incorrect');
+      const nextBcrypt = await bcrypt.hash(dto.newPassword, 10);
+      await sysUser.update({ password: nextBcrypt } as any);
+      const shareUser = await this.userModel.findByPk(userId);
+      if (shareUser) {
+        await shareUser.update({ passwordHash: await argon2.hash(dto.newPassword), refreshTokenHash: null });
+      }
+      return { message: 'Password changed successfully' };
+    }
+
     const user = await this.userModel.findByPk(userId);
     if (!user) throw new NotFoundException('Share User not found');
     if (!(await argon2.verify(user.passwordHash, dto.currentPassword))) throw new BadRequestException('Current password is incorrect');
@@ -243,14 +385,24 @@ export class ShareUserService {
   }
 
   async adminCreateUser(dto: RegisterShareUserDto) {
-    const existing = await this.userModel.findOne({ where: { [Op.or]: [{ email: dto.email }, ...(dto.phone ? [{ phone: dto.phone }] : [])] } });
-    if (existing) throw new ConflictException('A Share User with this email or phone already exists');
-    const passwordHash = await argon2.hash(dto.password);
     const userType = dto.userType === 'buyer' ? 'buyer' : 'seller';
+    const cleanEmail = dto.email.trim().toLowerCase();
+    const cleanPhone = dto.phone?.trim() || undefined;
+    const existing = await this.userModel.findOne({
+      where: {
+        userType,
+        [Op.or]: [
+          Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail),
+          ...(cleanPhone ? [{ phone: cleanPhone }] : []),
+        ],
+      },
+    });
+    if (existing) throw new ConflictException(`A ${userType} account with this email or phone already exists`);
+    const passwordHash = await argon2.hash(dto.password);
     const user = await this.userModel.create({
       name: dto.name,
-      email: dto.email,
-      phone: dto.phone,
+      email: cleanEmail,
+      phone: cleanPhone,
       passwordHash,
       role: ShareUserRole.OWNER,
       userType,
