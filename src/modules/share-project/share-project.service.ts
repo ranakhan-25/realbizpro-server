@@ -58,6 +58,8 @@ export class ShareProjectService implements OnModuleInit {
       await this.sequelize.query(`
         ALTER TABLE share_projects
         ADD COLUMN IF NOT EXISTS allow_owner_lead_view BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS booked_shares INTEGER NOT NULL DEFAULT 0;
       `);
       await this.sequelize.query(`
         CREATE TABLE IF NOT EXISTS share_project_views (
@@ -120,6 +122,7 @@ export class ShareProjectService implements OnModuleInit {
       'location',
       'totalInvestmentAmount',
       'totalShares',
+      'bookedShares',
       'pricePerShare',
       'minimumInvestment',
       'expectedAnnualReturn',
@@ -291,6 +294,45 @@ export class ShareProjectService implements OnModuleInit {
     return [] as any;
   }
 
+  private normalizeBookedShares(totalShares: number, rawBooked?: number): number {
+    const total = Math.max(0, Math.floor(Number(totalShares || 0)));
+    const booked = Math.max(0, Math.floor(Number(rawBooked ?? 0)));
+    if (booked > total) {
+      throw new BadRequestException('Booked shares cannot exceed total shares');
+    }
+    return booked;
+  }
+
+  private async getConfirmedInvestmentSums(projectUuids: string[]): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    const unique = [...new Set(projectUuids.filter(Boolean))];
+    if (!unique.length) return map;
+    const rows = (await this.sequelize.query(
+      `SELECT project_uuid, COALESCE(SUM(quantity), 0)::int AS qty
+       FROM share_project_investments
+       WHERE project_uuid IN (:uuids) AND status = :status AND deleted_at IS NULL
+       GROUP BY project_uuid`,
+      {
+        replacements: { uuids: unique, status: ShareProjectInvestmentStatus.CONFIRMED },
+        type: 'SELECT' as any,
+      },
+    )) as unknown as Array<{ project_uuid: string; qty: number }>;
+    for (const r of rows || []) {
+      map.set(r.project_uuid, Number(r.qty || 0));
+    }
+    return map;
+  }
+
+  private attachShareAvailability(item: any, confirmedQty = 0) {
+    const total = Math.max(0, Number(item.totalShares || 0));
+    const booked = Math.max(0, Number(item.bookedShares || 0));
+    const sold = Math.min(total, booked + Math.max(0, Number(confirmedQty || 0)));
+    item.bookedShares = booked;
+    item.soldShares = sold;
+    item.availableShares = Math.max(0, total - sold);
+    return item;
+  }
+
   async create(ownerId: number, dto: CreateShareProjectDto) {
     const [, { user, email }] = await Promise.all([
       this.ensureCategory(dto.categoryId),
@@ -338,6 +380,10 @@ export class ShareProjectService implements OnModuleInit {
         thumbnailUrl: dto.thumbnailUrl || dto.images?.[0]?.url || null,
         totalInvestmentAmount: dto.totalInvestmentAmount,
         totalShares: dto.totalShares,
+        bookedShares: this.normalizeBookedShares(
+          dto.totalShares,
+          dto.bookedShares !== undefined ? dto.bookedShares : project.bookedShares,
+        ),
         pricePerShare: dto.pricePerShare,
         minimumInvestment: dto.minimumInvestment,
         expectedAnnualReturn: dto.expectedAnnualReturn,
@@ -399,6 +445,10 @@ export class ShareProjectService implements OnModuleInit {
         thumbnailUrl: dto.thumbnailUrl || dto.images?.[0]?.url || project.thumbnailUrl || null,
         totalInvestmentAmount: dto.totalInvestmentAmount,
         totalShares: dto.totalShares,
+        bookedShares: this.normalizeBookedShares(
+          dto.totalShares,
+          dto.bookedShares !== undefined ? dto.bookedShares : project.bookedShares,
+        ),
         pricePerShare: dto.pricePerShare,
         minimumInvestment: dto.minimumInvestment,
         expectedAnnualReturn: dto.expectedAnnualReturn,
@@ -444,7 +494,9 @@ export class ShareProjectService implements OnModuleInit {
       offset: (page - 1) * limit,
       order: [['createdAt', 'DESC']],
     });
-    return { data: rows, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
+    const confirmedMap = await this.getConfirmedInvestmentSums(rows.map((r) => r.uuid));
+    const data = rows.map((r) => this.attachShareAvailability(r.toJSON(), confirmedMap.get(r.uuid) || 0));
+    return { data, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
   }
 
   async userDashboard(ownerId: number) {
@@ -467,6 +519,7 @@ export class ShareProjectService implements OnModuleInit {
           'status',
           'totalInvestmentAmount',
           'totalShares',
+          'bookedShares',
           'pricePerShare',
           'startDate',
           'endDate',
@@ -528,7 +581,7 @@ export class ShareProjectService implements OnModuleInit {
     if (extraProjectUuids.length) {
       const extraProjects = await this.projectModel.findAll({
         where: { uuid: { [Op.in]: extraProjectUuids } },
-        attributes: ['uuid', 'name', 'status', 'totalInvestmentAmount', 'totalShares', 'pricePerShare', 'startDate', 'endDate', 'createdAt'],
+        attributes: ['uuid', 'name', 'status', 'totalInvestmentAmount', 'totalShares', 'bookedShares', 'pricePerShare', 'startDate', 'endDate', 'createdAt'],
       });
       for (const ep of extraProjects) projectByUuid.set(ep.uuid, ep);
     }
@@ -548,7 +601,13 @@ export class ShareProjectService implements OnModuleInit {
 
     // Sold shares & collection metrics
     const soldSharesByProject = new Map<string, number>();
-    let soldShares = 0;
+    let bookedSharesTotal = 0;
+    for (const proj of projects) {
+      const b = Math.max(0, Number((proj as any).bookedShares || 0));
+      bookedSharesTotal += b;
+      soldSharesByProject.set(proj.uuid, (soldSharesByProject.get(proj.uuid) || 0) + b);
+    }
+    let soldShares = bookedSharesTotal;
     let totalCollected = 0;
     for (const inv of confirmedPrimary) {
       const qty = Number(inv.quantity || 0);
@@ -833,7 +892,12 @@ export class ShareProjectService implements OnModuleInit {
       where: { uuid: projectUuid, status: ShareProjectStatus.PUBLISHED },
     });
     if (!project) throw new NotFoundException('Published Share Project not found');
-    if (quantity > project.totalShares) {
+    const confirmedMap = await this.getConfirmedInvestmentSums([project.uuid]);
+    const availableShares = Math.max(
+      0,
+      Number(project.totalShares || 0) - Number(project.bookedShares || 0) - (confirmedMap.get(project.uuid) || 0),
+    );
+    if (quantity > availableShares) {
       throw new BadRequestException('Requested quantity exceeds available project shares');
     }
 
@@ -1006,7 +1070,9 @@ export class ShareProjectService implements OnModuleInit {
 
   async findMineOne(ownerId: number, uuid: string) {
     const project = await this.ownProject(uuid, ownerId);
-    return project.reload({ include: this.projectIncludes() });
+    const reloaded = await project.reload({ include: this.projectIncludes() });
+    const confirmedMap = await this.getConfirmedInvestmentSums([reloaded.uuid]);
+    return this.attachShareAvailability(reloaded.toJSON(), confirmedMap.get(reloaded.uuid) || 0);
   }
 
   async submit(ownerId: number, uuid: string, resubmit = false) {
@@ -1120,19 +1186,22 @@ export class ShareProjectService implements OnModuleInit {
       offset: (page - 1) * limit,
       order: [['createdAt', 'DESC']],
     });
-    return { data: rows, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
+    const confirmedMap = await this.getConfirmedInvestmentSums(rows.map((r) => r.uuid));
+    const data = rows.map((r) => this.attachShareAvailability(r.toJSON(), confirmedMap.get(r.uuid) || 0));
+    return { data, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
   }
 
   async adminDetails(uuid: string) {
     const project = await this.projectModel.findOne({ where: { uuid }, paranoid: false });
     if (!project) throw new NotFoundException('Share Project not found');
-    const [owner, category, documents, images] = await Promise.all([
+    const [owner, category, documents, images, confirmedMap] = await Promise.all([
       project.ownerId ? this.shareUserModel.findByPk(project.ownerId) : Promise.resolve(null),
       project.categoryId ? this.categoryModel.findByPk(project.categoryId) : Promise.resolve(null),
       this.documentModel.findAll({ where: { projectId: project.uuid }, order: [['createdAt', 'ASC']] }),
       this.imageModel.findAll({ where: { projectId: project.uuid }, order: [['sortOrder', 'ASC']] }),
+      this.getConfirmedInvestmentSums([project.uuid]),
     ]);
-    const item = project.toJSON() as any;
+    const item = this.attachShareAvailability(project.toJSON() as any, confirmedMap.get(project.uuid) || 0);
     item.owner = owner
       ? {
           id: owner.id,
@@ -1310,6 +1379,7 @@ export class ShareProjectService implements OnModuleInit {
         location: dto.location,
         totalInvestmentAmount: dto.totalInvestmentAmount.toString(),
         totalShares: dto.totalShares,
+        bookedShares: this.normalizeBookedShares(dto.totalShares, dto.bookedShares),
         pricePerShare: dto.pricePerShare.toString(),
         minimumInvestment: dto.minimumInvestment.toString(),
         expectedAnnualReturn: dto.expectedAnnualReturn?.toString(),
@@ -1379,7 +1449,12 @@ export class ShareProjectService implements OnModuleInit {
     if (!Number.isInteger(dto.quantity) || dto.quantity < 1) throw new BadRequestException('Share quantity must be a positive integer');
     const project = await this.projectModel.findOne({ where: { uuid: dto.projectUuid, status: ShareProjectStatus.PUBLISHED } });
     if (!project) throw new NotFoundException('Published Share Project not found');
-    if (dto.quantity > project.totalShares) throw new BadRequestException('Requested quantity exceeds available project shares');
+    const confirmedMap = await this.getConfirmedInvestmentSums([project.uuid]);
+    const availableShares = Math.max(
+      0,
+      Number(project.totalShares || 0) - Number(project.bookedShares || 0) - (confirmedMap.get(project.uuid) || 0),
+    );
+    if (dto.quantity > availableShares) throw new BadRequestException('Requested quantity exceeds available project shares');
     let investor = await this.shareUserModel.findOne({ where: { [Op.or]: [{ email: dto.email }, ...(dto.phone ? [{ phone: dto.phone }] : [])] } });
     if (!investor) {
       const password = dto.password || (Math.random().toString(36).slice(-8) + 'Xy9#');
@@ -1631,6 +1706,7 @@ export class ShareProjectService implements OnModuleInit {
         'location',
         'pricePerShare',
         'totalShares',
+        'bookedShares',
         'expectedAnnualReturn',
         'startDate',
         'endDate',
@@ -1652,10 +1728,13 @@ export class ShareProjectService implements OnModuleInit {
       order: [['publishedAt', 'DESC']],
     });
     const categoryIds = [...new Set(rows.map((row) => row.categoryId))];
-    const categories = await this.categoryModel.findAll({ where: { id: categoryIds } });
+    const [categories, confirmedMap] = await Promise.all([
+      categoryIds.length ? this.categoryModel.findAll({ where: { id: categoryIds } }) : Promise.resolve([]),
+      this.getConfirmedInvestmentSums(rows.map((r) => r.uuid)),
+    ]);
     const categoryById = new Map(categories.map((category) => [category.id, { id: category.id, uuid: category.uuid, name: category.name, code: category.code }]));
     const data = rows.map((row) => {
-      const item = row.toJSON() as any;
+      const item = this.attachShareAvailability(row.toJSON() as any, confirmedMap.get(row.uuid) || 0);
       item.category = categoryById.get(row.categoryId) || null;
       if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
         item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
@@ -1696,7 +1775,7 @@ export class ShareProjectService implements OnModuleInit {
     });
     if (!project) throw new NotFoundException('Published Share Project not found');
 
-    const [category, documents, images] = await Promise.all([
+    const [category, documents, images, confirmedMap] = await Promise.all([
       this.categoryModel.findByPk(project.categoryId, { attributes: ['id', 'uuid', 'name', 'code'] }),
       this.documentModel.findAll({
         where: { projectId: project.uuid },
@@ -1732,9 +1811,10 @@ export class ShareProjectService implements OnModuleInit {
         order: [['sortOrder', 'ASC']],
         raw: true,
       }),
+      this.getConfirmedInvestmentSums([project.uuid]),
     ]);
 
-    const item = project.toJSON() as any;
+    const item = this.attachShareAvailability(project.toJSON() as any, confirmedMap.get(project.uuid) || 0);
     item.category = category ? { id: category.id, uuid: category.uuid, name: category.name, code: category.code } : null;
     item.documents = documents;
     item.images = images;
@@ -2817,6 +2897,7 @@ export class ShareProjectService implements OnModuleInit {
     const logoUrl = user.orgLogoUrl || '/image/logo.jpeg';
     const coverUrl = user.orgCoverUrl || '';
 
+    const confirmedMap = await this.getConfirmedInvestmentSums(projects.map((proj) => proj.uuid));
     const basePayload = {
       ownerId: Number(user.id),
       ownerUuid: user.uuid,
@@ -2832,7 +2913,7 @@ export class ShareProjectService implements OnModuleInit {
       bellEnabled: false,
       publishedCount: projects.length,
       projects: projects.map((proj) => {
-        const j = proj.toJSON() as any;
+        const j = this.attachShareAvailability(proj.toJSON() as any, confirmedMap.get(proj.uuid) || 0);
         j.category = catMap.get(Number(proj.categoryId)) || null;
         if (typeof j.thumbnailUrl === 'string' && j.thumbnailUrl.startsWith('data:image')) {
           j.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${j.uuid}/thumbnail`;

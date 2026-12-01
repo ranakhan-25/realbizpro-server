@@ -106,6 +106,8 @@ export class ShareProject extends BaseModel<ShareProjectAttributes, ShareProject
   declare totalInvestmentAmount: string;
   @Column({ type: DataType.INTEGER, allowNull: false, field: 'total_shares' })
   declare totalShares: number;
+  @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 0, field: 'booked_shares' })
+  declare bookedShares: number;
   @Column({ type: DataType.DECIMAL(18, 2), allowNull: false, field: 'price_per_share' })
   declare pricePerShare: string;
   @Column({ type: DataType.DECIMAL(18, 2), allowNull: false, field: 'minimum_investment' })

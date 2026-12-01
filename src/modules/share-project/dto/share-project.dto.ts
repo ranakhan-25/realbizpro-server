@@ -18,6 +18,7 @@ export class CreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() thumbnailUrl?: string;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) totalInvestmentAmount: number;
   @ApiProperty() @Type(() => Number) @IsInt() @Min(1) totalShares: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) bookedShares?: number;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) pricePerShare: number;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) minimumInvestment: number;
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) expectedAnnualReturn?: number;
@@ -55,6 +56,7 @@ export class PublicCreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @IsString() thumbnailUrl?: string;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) totalInvestmentAmount: number;
   @ApiProperty() @Type(() => Number) @IsInt() @Min(1) totalShares: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) bookedShares?: number;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) pricePerShare: number;
   @ApiProperty() @Type(() => Number) @IsNumber() @Min(0) minimumInvestment: number;
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) expectedAnnualReturn?: number;
