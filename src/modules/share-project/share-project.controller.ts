@@ -1191,4 +1191,64 @@ export class ShareProjectController {
   confirmAdminPackageSubscription(@Param('uuid', ParseUUIDPipe) uuid: string) {
     return this.service.confirmAdminPackageSubscription(uuid);
   }
+
+  /* ==================== BANGLADESH MOUZA MAPS ==================== */
+
+  @Public()
+  @Get('public/mouza-maps')
+  listPublicMouzaMaps(
+    @Query('division') division?: string,
+    @Query('district') district?: string,
+    @Query('upazila') upazila?: string,
+    @Query('khatianNo') khatianNo?: string,
+    @Query('fileType') fileType?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.service.listMouzaMaps({ division, district, upazila, khatianNo, fileType, q });
+  }
+
+  @Public()
+  @Get('public/mouza-maps/:uuid/file')
+  async getPublicMouzaMapFile(@Param('uuid', ParseUUIDPipe) uuid: string, @Res() res: any) {
+    const file = await this.service.getMouzaMapFileBuffer(uuid);
+    if (file.buffer && file.contentType) {
+      res.setHeader('Content-Type', file.contentType);
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return res.send(file.buffer);
+    }
+    return res.redirect(file.redirectUrl);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Get('admin/mouza-maps')
+  listAdminMouzaMaps(@Query('q') q?: string) {
+    return this.service.listMouzaMaps({ q });
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Post('admin/mouza-maps')
+  createAdminMouzaMap(@Body() body: any) {
+    return this.service.createAdminMouzaMap(body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Patch('admin/mouza-maps/:uuid')
+  updateAdminMouzaMap(@Param('uuid', ParseUUIDPipe) uuid: string, @Body() body: any) {
+    return this.service.updateAdminMouzaMap(uuid, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Delete('admin/mouza-maps/:uuid')
+  deleteAdminMouzaMap(@Param('uuid', ParseUUIDPipe) uuid: string) {
+    return this.service.deleteAdminMouzaMap(uuid);
+  }
 }

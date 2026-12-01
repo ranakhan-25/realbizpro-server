@@ -3597,4 +3597,232 @@ export class ShareProjectService implements OnModuleInit {
       ...res,
     };
   }
+
+  /* ==================== BANGLADESH MOUZA MAPS (ADMIN + PUBLIC) ==================== */
+
+  private mouzaTableReady = false;
+
+  private async ensureMouzaTable() {
+    if (this.mouzaTableReady) return;
+    await this.sequelize.query(`
+      CREATE TABLE IF NOT EXISTS share_project_mouza_maps (
+        id SERIAL PRIMARY KEY,
+        uuid UUID UNIQUE NOT NULL,
+        title TEXT DEFAULT '',
+        division VARCHAR(80) NOT NULL,
+        district VARCHAR(100) NOT NULL,
+        upazila VARCHAR(100) DEFAULT '',
+        mouza_name VARCHAR(160) NOT NULL,
+        jl_no VARCHAR(60) DEFAULT '',
+        khatian_no VARCHAR(80) DEFAULT '',
+        file_type VARCHAR(20) NOT NULL DEFAULT 'image',
+        file_url TEXT NOT NULL,
+        notes TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+    this.mouzaTableReady = true;
+  }
+
+  private mapMouzaRow(row: any) {
+    const rawUrl = String(row.file_url || '');
+    const ts = row.updated_at ? Math.floor(new Date(row.updated_at).getTime() / 1000) : 1;
+    const publicFileUrl = rawUrl.startsWith('data:')
+      ? `/realbizpro/api/v1/share-project/public/mouza-maps/${row.uuid}/file?v=${ts}`
+      : rawUrl;
+    return {
+      id: Number(row.id),
+      uuid: String(row.uuid),
+      title: String(row.title || ''),
+      division: String(row.division || ''),
+      district: String(row.district || ''),
+      upazila: String(row.upazila || ''),
+      mouzaName: String(row.mouza_name || ''),
+      jlNo: String(row.jl_no || ''),
+      khatianNo: String(row.khatian_no || ''),
+      fileType: String(row.file_type || 'image') as 'image' | 'pdf',
+      fileUrl: publicFileUrl,
+      notes: String(row.notes || ''),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  async listMouzaMaps(filters?: {
+    division?: string;
+    district?: string;
+    upazila?: string;
+    khatianNo?: string;
+    fileType?: string;
+    q?: string;
+  }) {
+    await this.ensureMouzaTable();
+    const where: string[] = ['1=1'];
+    const replacements: Record<string, any> = {};
+
+    if (filters?.division && filters.division !== 'all') {
+      where.push('LOWER(division) = LOWER(:division)');
+      replacements.division = filters.division.trim();
+    }
+    if (filters?.district?.trim()) {
+      where.push('LOWER(district) LIKE LOWER(:district)');
+      replacements.district = `%${filters.district.trim()}%`;
+    }
+    if (filters?.upazila?.trim()) {
+      where.push('LOWER(upazila) LIKE LOWER(:upazila)');
+      replacements.upazila = `%${filters.upazila.trim()}%`;
+    }
+    if (filters?.khatianNo?.trim()) {
+      where.push('LOWER(khatian_no) LIKE LOWER(:khatianNo)');
+      replacements.khatianNo = `%${filters.khatianNo.trim()}%`;
+    }
+    if (filters?.fileType && ['image', 'pdf'].includes(filters.fileType.toLowerCase())) {
+      where.push('LOWER(file_type) = LOWER(:fileType)');
+      replacements.fileType = filters.fileType.trim();
+    }
+    if (filters?.q?.trim()) {
+      where.push(
+        '(LOWER(title) LIKE LOWER(:q) OR LOWER(division) LIKE LOWER(:q) OR LOWER(district) LIKE LOWER(:q) OR LOWER(upazila) LIKE LOWER(:q) OR LOWER(mouza_name) LIKE LOWER(:q) OR LOWER(jl_no) LIKE LOWER(:q) OR LOWER(khatian_no) LIKE LOWER(:q))',
+      );
+      replacements.q = `%${filters.q.trim()}%`;
+    }
+
+    const rows = (await this.sequelize.query(
+      `SELECT id, uuid, title, division, district, upazila, mouza_name, jl_no, khatian_no, file_type, file_url, notes, created_at, updated_at
+       FROM share_project_mouza_maps
+       WHERE ${where.join(' AND ')}
+       ORDER BY created_at DESC
+       LIMIT 300`,
+      { replacements, type: 'SELECT' as any },
+    )) as any[];
+
+    return (rows || []).map((r) => this.mapMouzaRow(r));
+  }
+
+  async getMouzaMapFileBuffer(uuid: string) {
+    await this.ensureMouzaTable();
+    const [row] = (await this.sequelize.query(
+      `SELECT file_url, file_type FROM share_project_mouza_maps WHERE uuid = :uuid LIMIT 1`,
+      { replacements: { uuid }, type: 'SELECT' as any },
+    )) as any[];
+    if (!row?.file_url) {
+      throw new NotFoundException('Mouza map file not found');
+    }
+    const raw = String(row.file_url);
+    if (raw.startsWith('data:')) {
+      const match = raw.match(/^data:([^;]+);base64,(.+)$/);
+      if (!match) throw new BadRequestException('Invalid stored file');
+      return {
+        buffer: Buffer.from(match[2], 'base64'),
+        contentType: match[1],
+        redirectUrl: null,
+      };
+    }
+    return { buffer: null, contentType: null, redirectUrl: raw };
+  }
+
+  async createAdminMouzaMap(body: any) {
+    await this.ensureMouzaTable();
+    const division = String(body?.division || '').trim();
+    const district = String(body?.district || '').trim();
+    const mouzaName = String(body?.mouzaName || '').trim();
+    const fileUrl = String(body?.fileUrl || '').trim();
+    if (!division || !district || !mouzaName || !fileUrl) {
+      throw new BadRequestException('Division, district, mouzaName and fileUrl are required');
+    }
+    const inferredType =
+      body?.fileType === 'pdf' ||
+      fileUrl.toLowerCase().includes('application/pdf') ||
+      fileUrl.toLowerCase().endsWith('.pdf')
+        ? 'pdf'
+        : 'image';
+
+    const uuid = crypto.randomUUID();
+    await this.sequelize.query(
+      `INSERT INTO share_project_mouza_maps (uuid, title, division, district, upazila, mouza_name, jl_no, khatian_no, file_type, file_url, notes)
+       VALUES (:uuid, :title, :division, :district, :upazila, :mouzaName, :jlNo, :khatianNo, :fileType, :fileUrl, :notes)`,
+      {
+        replacements: {
+          uuid,
+          title: String(body?.title || '').trim(),
+          division,
+          district,
+          upazila: String(body?.upazila || '').trim(),
+          mouzaName,
+          jlNo: String(body?.jlNo || '').trim(),
+          khatianNo: String(body?.khatianNo || '').trim(),
+          fileType: inferredType,
+          fileUrl,
+          notes: String(body?.notes || '').trim(),
+        },
+      },
+    );
+    const [created] = (await this.sequelize.query(
+      `SELECT * FROM share_project_mouza_maps WHERE uuid = :uuid LIMIT 1`,
+      { replacements: { uuid }, type: 'SELECT' as any },
+    )) as any[];
+    return this.mapMouzaRow(created);
+  }
+
+  async updateAdminMouzaMap(uuid: string, body: any) {
+    await this.ensureMouzaTable();
+    const [existing] = (await this.sequelize.query(
+      `SELECT * FROM share_project_mouza_maps WHERE uuid = :uuid LIMIT 1`,
+      { replacements: { uuid }, type: 'SELECT' as any },
+    )) as any[];
+    if (!existing) throw new NotFoundException('Mouza map not found');
+
+    const nextFileUrl = body?.fileUrl !== undefined ? String(body.fileUrl || '').trim() : String(existing.file_url);
+    const nextFileType =
+      body?.fileType === 'pdf' || body?.fileType === 'image'
+        ? body.fileType
+        : nextFileUrl.toLowerCase().includes('application/pdf') || nextFileUrl.toLowerCase().endsWith('.pdf')
+          ? 'pdf'
+          : 'image';
+
+    await this.sequelize.query(
+      `UPDATE share_project_mouza_maps
+       SET title = :title,
+           division = :division,
+           district = :district,
+           upazila = :upazila,
+           mouza_name = :mouzaName,
+           jl_no = :jlNo,
+           khatian_no = :khatianNo,
+           file_type = :fileType,
+           file_url = :fileUrl,
+           notes = :notes,
+           updated_at = NOW()
+       WHERE uuid = :uuid`,
+      {
+        replacements: {
+          uuid,
+          title: body?.title !== undefined ? String(body.title).trim() : existing.title,
+          division: body?.division !== undefined ? String(body.division).trim() : existing.division,
+          district: body?.district !== undefined ? String(body.district).trim() : existing.district,
+          upazila: body?.upazila !== undefined ? String(body.upazila).trim() : existing.upazila,
+          mouzaName: body?.mouzaName !== undefined ? String(body.mouzaName).trim() : existing.mouza_name,
+          jlNo: body?.jlNo !== undefined ? String(body.jlNo).trim() : existing.jl_no,
+          khatianNo: body?.khatianNo !== undefined ? String(body.khatianNo).trim() : existing.khatian_no,
+          fileType: nextFileType,
+          fileUrl: nextFileUrl,
+          notes: body?.notes !== undefined ? String(body.notes).trim() : existing.notes,
+        },
+      },
+    );
+    const [updated] = (await this.sequelize.query(
+      `SELECT * FROM share_project_mouza_maps WHERE uuid = :uuid LIMIT 1`,
+      { replacements: { uuid }, type: 'SELECT' as any },
+    )) as any[];
+    return this.mapMouzaRow(updated);
+  }
+
+  async deleteAdminMouzaMap(uuid: string) {
+    await this.ensureMouzaTable();
+    await this.sequelize.query(`DELETE FROM share_project_mouza_maps WHERE uuid = :uuid`, {
+      replacements: { uuid },
+    });
+    return { deleted: true };
+  }
 }
