@@ -3222,7 +3222,7 @@ export class ShareProjectService implements OnModuleInit {
         if (bn || en) out.push({ bn: bn || en, en: en || bn });
       } else {
         const s = String(item || '').trim();
-        if (s) out.push(s);
+        if (s && s !== '[object Object]') out.push(s);
       }
     }
     return out;
