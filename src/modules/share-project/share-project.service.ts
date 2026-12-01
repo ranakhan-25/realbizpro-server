@@ -3150,9 +3150,7 @@ export class ShareProjectService implements OnModuleInit {
         ? `/realbizpro/api/v1/share-project/public/packages/${r.uuid}/bkash-guide`
         : rawGuide;
     const rawExtra = r.extra_features ?? r.extraFeatures;
-    const extraFeatures = Array.isArray(rawExtra)
-      ? rawExtra.map((item) => String(item || '').trim()).filter(Boolean)
-      : [];
+    const extraFeatures = this.normalizeExtraFeatures(rawExtra);
     return {
       id: Number(r.id),
       uuid: r.uuid,
@@ -3214,11 +3212,25 @@ export class ShareProjectService implements OnModuleInit {
     return (rows || []).map((r) => this.mapPackageRow(r));
   }
 
+  private normalizeExtraFeatures(raw: any): Array<string | { bn: string; en: string }> {
+    if (!Array.isArray(raw)) return [];
+    const out: Array<string | { bn: string; en: string }> = [];
+    for (const item of raw) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const bn = String(item.bn || '').trim();
+        const en = String(item.en || '').trim();
+        if (bn || en) out.push({ bn: bn || en, en: en || bn });
+      } else {
+        const s = String(item || '').trim();
+        if (s) out.push(s);
+      }
+    }
+    return out;
+  }
+
   async createAdminPackage(body: any) {
     if (!body?.name?.trim()) throw new BadRequestException('Package name is required');
-    const extraFeatures = Array.isArray(body.extraFeatures)
-      ? body.extraFeatures.map((x: any) => String(x || '').trim()).filter(Boolean)
-      : [];
+    const extraFeatures = this.normalizeExtraFeatures(body.extraFeatures);
     const [created] = (await this.sequelize.query(
       `INSERT INTO share_packages
        (name, duration_days, price, can_favorite, can_compare, can_view_viewers, can_view_comparers, extra_features, payment_method, bkash_guide_image_url, description, is_active)
@@ -3254,9 +3266,9 @@ export class ShareProjectService implements OnModuleInit {
     )) as any[];
     if (!existing) throw new NotFoundException('Package not found');
     const nextExtra = Array.isArray(body.extraFeatures)
-      ? body.extraFeatures.map((x: any) => String(x || '').trim()).filter(Boolean)
+      ? this.normalizeExtraFeatures(body.extraFeatures)
       : Array.isArray(existing.extra_features)
-        ? existing.extra_features
+        ? this.normalizeExtraFeatures(existing.extra_features)
         : [];
     const [updated] = (await this.sequelize.query(
       `UPDATE share_packages SET
