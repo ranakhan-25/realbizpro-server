@@ -1977,21 +1977,41 @@ export class ShareProjectService implements OnModuleInit {
       return [];
     }
     const projectUuids = compares.map((c) => c.projectId);
-    const projects = await this.projectModel.findAll({
-      where: { uuid: projectUuids },
-    });
+    const [projects, confirmedMap] = await Promise.all([
+      this.projectModel.findAll({
+        where: { uuid: projectUuids },
+        attributes: this.lightweightProjectAttributes(),
+      }),
+      this.getConfirmedInvestmentSums(projectUuids),
+    ]);
     const categoryIds = [...new Set(projects.map((p) => p.categoryId).filter(Boolean))];
-    const categories = await this.categoryModel.findAll({ where: { id: categoryIds } });
+    const [categories, images] = await Promise.all([
+      categoryIds.length ? this.categoryModel.findAll({ where: { id: categoryIds } }) : Promise.resolve([]),
+      this.imageModel.findAll({
+        where: { projectId: projectUuids },
+        attributes: [
+          'id',
+          'uuid',
+          'projectId',
+          'altText',
+          'sortOrder',
+          [
+            Sequelize.literal(
+              `CASE WHEN url LIKE 'data:%' THEN CONCAT('/realbizpro/api/v1/share-project/public/projects/', project_uuid, '/images/', id) ELSE url END`,
+            ),
+            'url',
+          ],
+        ],
+        order: [['sortOrder', 'ASC']],
+        raw: true,
+      }),
+    ]);
     const categoryById = new Map(categories.map((c) => [c.id, c.toJSON()]));
 
-    const images = await this.imageModel.findAll({
-      where: { projectId: projectUuids },
-      order: [['sortOrder', 'ASC']],
-    });
     const imagesByProject = new Map<string, any[]>();
-    for (const img of images) {
+    for (const img of images as any[]) {
       const list = imagesByProject.get(img.projectId) || [];
-      list.push(img.toJSON());
+      list.push(img);
       imagesByProject.set(img.projectId, list);
     }
 
@@ -2001,9 +2021,12 @@ export class ShareProjectService implements OnModuleInit {
     for (const uuid of projectUuids) {
       const p = projectMap.get(uuid);
       if (p) {
-        const item = p.toJSON() as any;
+        const item = this.attachShareAvailability(p.toJSON() as any, confirmedMap.get(p.uuid) || 0);
         item.category = categoryById.get(p.categoryId) || null;
         item.images = imagesByProject.get(p.uuid) || [];
+        if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
+          item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
+        }
         result.push(item);
       }
     }
