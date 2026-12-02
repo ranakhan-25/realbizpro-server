@@ -57,15 +57,21 @@ export class ShareUserService {
     const role = user.email === 'owner@shareproject.com' ? ShareUserRole.OWNER : user.role;
     const rawLogo = user.orgLogoUrl || null;
     const rawCover = user.orgCoverUrl || null;
+    const isSelfLogoProxy = typeof rawLogo === 'string' && /\/public\/organizations\/\d+\/logo/.test(rawLogo);
+    const isSelfCoverProxy = typeof rawCover === 'string' && /\/public\/organizations\/\d+\/cover/.test(rawCover);
     const ver = user.updatedAt ? new Date(user.updatedAt).getTime() : Date.now();
     const orgLogoUrl =
       typeof rawLogo === 'string' && rawLogo.startsWith('data:image')
         ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/logo?v=${ver}`
-        : rawLogo;
+        : isSelfLogoProxy
+          ? null
+          : rawLogo;
     const orgCoverUrl =
       typeof rawCover === 'string' && rawCover.startsWith('data:image')
         ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/cover?v=${ver}`
-        : rawCover;
+        : isSelfCoverProxy
+          ? null
+          : rawCover;
     return {
       id: user.id,
       uuid: user.uuid,

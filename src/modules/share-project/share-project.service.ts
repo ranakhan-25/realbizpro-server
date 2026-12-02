@@ -2832,7 +2832,9 @@ export class ShareProjectService implements OnModuleInit {
       raw: true,
     });
     const raw = (user as any)?.[col] as string | undefined;
-    if (!raw) return { buffer: null, contentType: null, redirectUrl: null };
+    if (!raw || /\/public\/organizations\/\d+\/(logo|cover)/.test(raw)) {
+      return { buffer: null, contentType: null, redirectUrl: null };
+    }
     if (raw.startsWith('data:image')) {
       const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
       if (!match) return { buffer: null, contentType: null, redirectUrl: null };
