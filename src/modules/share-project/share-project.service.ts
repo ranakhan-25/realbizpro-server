@@ -3024,7 +3024,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3078,9 +3078,33 @@ export class ShareProjectService implements OnModuleInit {
       heroSliderImages = [heroImageUrl];
     }
 
+    let partnerLogos: string[] = [];
+    const partnerEntry = map.get('partner_logos');
+    if (partnerEntry?.value) {
+      try {
+        const parsed = JSON.parse(partnerEntry.value);
+        if (Array.isArray(parsed)) {
+          partnerLogos = parsed
+            .slice(0, 30)
+            .map((item, idx) => {
+              const s = String(item || '').trim();
+              if (!s) return '';
+              if (s.startsWith('data:image')) {
+                return `/realbizpro/api/v1/share-project/public/site-settings/partner-logo/${idx}?v=${partnerEntry.ver}`;
+              }
+              return s;
+            })
+            .filter(Boolean);
+        }
+      } catch {
+        partnerLogos = [];
+      }
+    }
+
     const data = {
       heroImageUrl: heroSliderImages[0] || heroImageUrl,
       heroSliderImages,
+      partnerLogos,
       siteLogoUrl: resolveImg('site_logo_url', '/realbizpro/api/v1/share-project/public/site-settings/logo', '/image/logo.jpeg'),
       contactPhone: map.get('contact_phone')?.value || '01897621295',
       contactEmail: map.get('contact_email')?.value || 'malikana@gmail.com',
@@ -3113,6 +3137,27 @@ export class ShareProjectService implements OnModuleInit {
     }
   }
 
+  async getPartnerLogoBuffer(index: number) {
+    const [row] = (await this.sequelize.query(
+      `SELECT value FROM share_site_settings WHERE key = 'partner_logos' LIMIT 1`,
+      { type: 'SELECT' as any },
+    )) as any[];
+    if (!row?.value) return { buffer: null, contentType: null, redirectUrl: null };
+    try {
+      const parsed = JSON.parse(String(row.value));
+      const raw = Array.isArray(parsed) ? String(parsed[index] || '') : '';
+      if (!raw) return { buffer: null, contentType: null, redirectUrl: null };
+      if (raw.startsWith('data:image')) {
+        const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (!match) return { buffer: null, contentType: null, redirectUrl: null };
+        return { buffer: Buffer.from(match[2], 'base64'), contentType: match[1], redirectUrl: null };
+      }
+      return { buffer: null, contentType: null, redirectUrl: raw };
+    } catch {
+      return { buffer: null, contentType: null, redirectUrl: null };
+    }
+  }
+
   async getSiteSettingImageBuffer(key: string, fallbackUrl: string) {
     const [row] = (await this.sequelize.query(
       `SELECT value FROM share_site_settings WHERE key = :key LIMIT 1`,
@@ -3135,12 +3180,50 @@ export class ShareProjectService implements OnModuleInit {
   async updateAdminSiteSettings(dto: {
     heroImageUrl?: string;
     heroSliderImages?: string[];
+    partnerLogos?: string[];
     siteLogoUrl?: string;
     contactPhone?: string;
     contactEmail?: string;
     contactAddress?: string;
     contactAddressEn?: string;
   }) {
+    if (Array.isArray(dto.partnerLogos)) {
+      let existingLogos: string[] = [];
+      const [existingPartnerRow] = (await this.sequelize.query(
+        `SELECT value FROM share_site_settings WHERE key = 'partner_logos' LIMIT 1`,
+        { type: 'SELECT' as any },
+      )) as any[];
+      if (existingPartnerRow?.value) {
+        try {
+          const p = JSON.parse(String(existingPartnerRow.value));
+          if (Array.isArray(p)) existingLogos = p.map((x) => String(x || ''));
+        } catch {}
+      }
+
+      const resolvedLogos = dto.partnerLogos
+        .slice(0, 30)
+        .map((item) => {
+          const s = String(item || '').trim();
+          const m = s.match(/\/partner-logo\/(\d+)/);
+          if (m && existingLogos[Number(m[1])]) {
+            return existingLogos[Number(m[1])];
+          }
+          return s;
+        })
+        .filter(Boolean);
+
+      if (resolvedLogos.length === 0) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'partner_logos'`);
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES ('partner_logos', :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { val: JSON.stringify(resolvedLogos) } },
+        );
+      }
+    }
+
     if (Array.isArray(dto.heroSliderImages)) {
       let existingSlides: string[] = [];
       const [existingRow] = (await this.sequelize.query(
