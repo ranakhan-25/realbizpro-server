@@ -2015,20 +2015,26 @@ export class ShareProjectService implements OnModuleInit {
       imagesByProject.set(img.projectId, list);
     }
 
-    // Preserve order of compare selection
+    // Preserve order of compare selection & clean up stale rows for deleted projects
     const projectMap = new Map(projects.map((p) => [p.uuid, p]));
+    const staleCompareIds: number[] = [];
     const result = [];
-    for (const uuid of projectUuids) {
-      const p = projectMap.get(uuid);
-      if (p) {
-        const item = this.attachShareAvailability(p.toJSON() as any, confirmedMap.get(p.uuid) || 0);
-        item.category = categoryById.get(p.categoryId) || null;
-        item.images = imagesByProject.get(p.uuid) || [];
-        if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
-          item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
-        }
-        result.push(item);
+    for (const c of compares) {
+      const p = projectMap.get(c.projectId);
+      if (!p) {
+        staleCompareIds.push(c.id);
+        continue;
       }
+      const item = this.attachShareAvailability(p.toJSON() as any, confirmedMap.get(p.uuid) || 0);
+      item.category = categoryById.get(p.categoryId) || null;
+      item.images = imagesByProject.get(p.uuid) || [];
+      if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
+        item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
+      }
+      result.push(item);
+    }
+    if (staleCompareIds.length > 0) {
+      await this.compareModel.destroy({ where: { id: staleCompareIds }, force: true });
     }
     return result;
   }
@@ -2045,8 +2051,8 @@ export class ShareProjectService implements OnModuleInit {
       return { action: 'removed', projectUuid, list };
     }
 
-    const currentCount = await this.compareModel.count({ where: { userId } });
-    if (currentCount >= 4) {
+    const activeList = await this.getUserCompareList(userId);
+    if (activeList.length >= 4) {
       throw new BadRequestException('একসাথে সর্বোচ্চ ৪টি প্রজেক্ট তুলনা করা যাবে। (Maximum 4 projects allowed in comparison)');
     }
 
