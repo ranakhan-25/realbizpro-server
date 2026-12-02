@@ -2854,19 +2854,19 @@ export class ShareProjectService implements OnModuleInit {
       `
       SELECT
         p.owner_id AS "ownerId",
-        COALESCE(NULLIF(MAX(p.company_name), ''), MAX(u.profile->>'companyName'), MAX(u.name), 'Organization') AS "organizationName",
-        COALESCE(NULLIF(MAX(p.business_type), ''), MAX(u.profile->>'businessType'), 'Private Limited Company') AS "businessType",
-        COALESCE(NULLIF(MAX(p.website_url), ''), MAX(u.profile->>'website'), '') AS "websiteUrl",
-        COALESCE(NULLIF(MAX(p.social_link), ''), MAX(u.profile->>'facebookPage'), '') AS "socialLink",
-        COALESCE(NULLIF(MAX(p.office_address), ''), MAX(u.profile->>'officeAddress'), '') AS "officeAddress",
+        COALESCE(NULLIF(MAX(u.profile->>'companyName'), ''), NULLIF(MAX(p.company_name), ''), MAX(u.name), 'Organization') AS "organizationName",
+        COALESCE(NULLIF(MAX(u.profile->>'businessType'), ''), NULLIF(MAX(p.business_type), ''), 'Private Limited Company') AS "businessType",
+        COALESCE(NULLIF(MAX(u.profile->>'website'), ''), NULLIF(MAX(p.website_url), ''), '') AS "websiteUrl",
+        COALESCE(NULLIF(MAX(u.profile->>'facebookPage'), ''), NULLIF(MAX(p.social_link), ''), '') AS "socialLink",
+        COALESCE(NULLIF(MAX(u.profile->>'officeAddress'), ''), NULLIF(MAX(p.office_address), ''), '') AS "officeAddress",
         CASE
           WHEN MAX(u.org_logo_url) LIKE 'data:image%'
-            THEN '/realbizpro/api/v1/share-project/public/organizations/' || p.owner_id || '/logo'
+            THEN '/realbizpro/api/v1/share-project/public/organizations/' || p.owner_id || '/logo?v=' || COALESCE(EXTRACT(EPOCH FROM MAX(u.updated_at))::bigint, 1)
           ELSE COALESCE(NULLIF(MAX(u.org_logo_url), ''), '/image/logo.jpeg')
         END AS "logoUrl",
         CASE
           WHEN MAX(u.org_cover_url) LIKE 'data:image%'
-            THEN '/realbizpro/api/v1/share-project/public/organizations/' || p.owner_id || '/cover'
+            THEN '/realbizpro/api/v1/share-project/public/organizations/' || p.owner_id || '/cover?v=' || COALESCE(EXTRACT(EPOCH FROM MAX(u.updated_at))::bigint, 1)
           ELSE COALESCE(NULLIF(MAX(u.org_cover_url), ''), '')
         END AS "coverUrl",
         COUNT(p.id)::int AS "publishedCount",
@@ -2919,13 +2919,13 @@ export class ShareProjectService implements OnModuleInit {
           'profile',
           [
             Sequelize.literal(
-              `CASE WHEN org_logo_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/organizations/' || id || '/logo' ELSE COALESCE(NULLIF(org_logo_url, ''), '/image/logo.jpeg') END`,
+              `CASE WHEN org_logo_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/organizations/' || id || '/logo?v=' || COALESCE(EXTRACT(EPOCH FROM updated_at)::bigint, 1) ELSE COALESCE(NULLIF(org_logo_url, ''), '/image/logo.jpeg') END`,
             ),
             'orgLogoUrl',
           ],
           [
             Sequelize.literal(
-              `CASE WHEN org_cover_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/organizations/' || id || '/cover' ELSE COALESCE(NULLIF(org_cover_url, ''), '') END`,
+              `CASE WHEN org_cover_url LIKE 'data:image%' THEN '/realbizpro/api/v1/share-project/public/organizations/' || id || '/cover?v=' || COALESCE(EXTRACT(EPOCH FROM updated_at)::bigint, 1) ELSE COALESCE(NULLIF(org_cover_url, ''), '') END`,
             ),
             'orgCoverUrl',
           ],
@@ -2982,11 +2982,11 @@ export class ShareProjectService implements OnModuleInit {
     const basePayload = {
       ownerId: Number(user.id),
       ownerUuid: user.uuid,
-      organizationName: firstOrgProject?.companyName || p.companyName || user.name || 'Organization',
-      businessType: firstOrgProject?.businessType || p.businessType || 'Private Limited Company',
-      websiteUrl: firstOrgProject?.websiteUrl || p.website || '',
-      socialLink: firstOrgProject?.socialLink || p.facebookPage || '',
-      officeAddress: firstOrgProject?.officeAddress || p.officeAddress || '',
+      organizationName: p.companyName || firstOrgProject?.companyName || user.name || 'Organization',
+      businessType: p.businessType || firstOrgProject?.businessType || 'Private Limited Company',
+      websiteUrl: p.website || firstOrgProject?.websiteUrl || '',
+      socialLink: p.facebookPage || firstOrgProject?.socialLink || '',
+      officeAddress: p.officeAddress || firstOrgProject?.officeAddress || '',
       logoUrl,
       coverUrl,
       followerCount: Number(followerCountRow?.cnt || 0),

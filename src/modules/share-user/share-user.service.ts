@@ -57,13 +57,14 @@ export class ShareUserService {
     const role = user.email === 'owner@shareproject.com' ? ShareUserRole.OWNER : user.role;
     const rawLogo = user.orgLogoUrl || null;
     const rawCover = user.orgCoverUrl || null;
+    const ver = user.updatedAt ? new Date(user.updatedAt).getTime() : Date.now();
     const orgLogoUrl =
       typeof rawLogo === 'string' && rawLogo.startsWith('data:image')
-        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/logo`
+        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/logo?v=${ver}`
         : rawLogo;
     const orgCoverUrl =
       typeof rawCover === 'string' && rawCover.startsWith('data:image')
-        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/cover`
+        ? `/realbizpro/api/v1/share-project/public/organizations/${user.id}/cover?v=${ver}`
         : rawCover;
     return {
       id: user.id,
@@ -310,8 +311,12 @@ export class ShareUserService {
     const updates: Record<string, any> = {};
     if (dto.name !== undefined) updates.name = dto.name;
     if (dto.phone !== undefined) updates.phone = dto.phone;
-    if (dto.orgLogoUrl !== undefined) updates.orgLogoUrl = dto.orgLogoUrl || null;
-    if (dto.orgCoverUrl !== undefined) updates.orgCoverUrl = dto.orgCoverUrl || null;
+    if (dto.orgLogoUrl !== undefined && !/\/public\/organizations\/\d+\/logo/.test(dto.orgLogoUrl)) {
+      updates.orgLogoUrl = dto.orgLogoUrl || null;
+    }
+    if (dto.orgCoverUrl !== undefined && !/\/public\/organizations\/\d+\/cover/.test(dto.orgCoverUrl)) {
+      updates.orgCoverUrl = dto.orgCoverUrl || null;
+    }
     if (dto.profile && typeof dto.profile === 'object') {
       updates.profile = { ...(user.profile || {}), ...dto.profile };
     }
@@ -430,8 +435,12 @@ export class ShareUserService {
     if (data.name) updates.name = data.name;
     if (data.phone !== undefined) updates.phone = data.phone || null;
     if (data.password) updates.passwordHash = await argon2.hash(data.password);
-    if (data.orgLogoUrl !== undefined) updates.orgLogoUrl = data.orgLogoUrl || null;
-    if (data.orgCoverUrl !== undefined) updates.orgCoverUrl = data.orgCoverUrl || null;
+    if (data.orgLogoUrl !== undefined && !/\/public\/organizations\/\d+\/logo/.test(data.orgLogoUrl)) {
+      updates.orgLogoUrl = data.orgLogoUrl || null;
+    }
+    if (data.orgCoverUrl !== undefined && !/\/public\/organizations\/\d+\/cover/.test(data.orgCoverUrl)) {
+      updates.orgCoverUrl = data.orgCoverUrl || null;
+    }
     if (data.profile && typeof data.profile === 'object') {
       updates.profile = { ...((user as any).profile || {}), ...data.profile };
     }
