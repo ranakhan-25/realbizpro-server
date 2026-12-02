@@ -46,6 +46,13 @@ export class CreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) approxSizeSqFt?: number;
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) perSqFtRate?: number;
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) totalApproxCost?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() landSize?: string;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) proposedFlats?: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) apartmentsPerFloor?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() landFacing?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() cornerPlot?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() nearbyFacilities?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() handoverDate?: string;
 }
 
 export class PublicCreateShareProjectDto {
@@ -85,6 +92,13 @@ export class PublicCreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) approxSizeSqFt?: number;
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) perSqFtRate?: number;
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) totalApproxCost?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() landSize?: string;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) proposedFlats?: number;
+  @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) apartmentsPerFloor?: number;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() landFacing?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() cornerPlot?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() nearbyFacilities?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() handoverDate?: string;
 }
 
 export class PublicInvestmentRequestDto {

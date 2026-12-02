@@ -60,6 +60,20 @@ export class ShareProjectService implements OnModuleInit {
         ADD COLUMN IF NOT EXISTS allow_owner_lead_view BOOLEAN NOT NULL DEFAULT false;
         ALTER TABLE share_projects
         ADD COLUMN IF NOT EXISTS booked_shares INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS land_size VARCHAR(120) NULL;
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS proposed_flats INTEGER NULL;
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS apartments_per_floor INTEGER NULL;
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS land_facing VARCHAR(40) NULL;
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS corner_plot VARCHAR(10) NULL;
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS nearby_facilities TEXT NULL;
+        ALTER TABLE share_projects
+        ADD COLUMN IF NOT EXISTS handover_date DATE NULL;
       `);
       await this.sequelize.query(`
         CREATE TABLE IF NOT EXISTS share_project_views (
@@ -153,6 +167,13 @@ export class ShareProjectService implements OnModuleInit {
       'approxSizeSqFt',
       'perSqFtRate',
       'totalApproxCost',
+      'landSize',
+      'proposedFlats',
+      'apartmentsPerFloor',
+      'landFacing',
+      'cornerPlot',
+      'nearbyFacilities',
+      'handoverDate',
       'createdAt',
       'updatedAt',
       'deletedAt',
@@ -372,6 +393,13 @@ export class ShareProjectService implements OnModuleInit {
         approxSizeSqFt: approxSize !== null ? approxSize.toString() : null,
         perSqFtRate: perSqFt !== null ? perSqFt.toString() : null,
         totalApproxCost: approxCost !== null ? approxCost.toString() : null,
+        landSize: dto.landSize?.trim() || null,
+        proposedFlats: dto.proposedFlats !== undefined ? Number(dto.proposedFlats) : null,
+        apartmentsPerFloor: dto.apartmentsPerFloor !== undefined ? Number(dto.apartmentsPerFloor) : null,
+        landFacing: dto.landFacing?.trim() || null,
+        cornerPlot: dto.cornerPlot?.trim() || null,
+        nearbyFacilities: dto.nearbyFacilities?.trim() || null,
+        handoverDate: dto.handoverDate?.trim() || null,
         ownerId,
         categoryId: dto.categoryId,
         name: dto.name,
@@ -474,6 +502,13 @@ export class ShareProjectService implements OnModuleInit {
         ...(approxSize !== null ? { approxSizeSqFt: approxSize.toString() } : {}),
         ...(perSqFt !== null ? { perSqFtRate: perSqFt.toString() } : {}),
         ...(approxCost !== null ? { totalApproxCost: approxCost.toString() } : {}),
+        ...(dto.landSize !== undefined ? { landSize: dto.landSize.trim() || null } : {}),
+        ...(dto.proposedFlats !== undefined ? { proposedFlats: Number(dto.proposedFlats) } : {}),
+        ...(dto.apartmentsPerFloor !== undefined ? { apartmentsPerFloor: Number(dto.apartmentsPerFloor) } : {}),
+        ...(dto.landFacing !== undefined ? { landFacing: dto.landFacing.trim() || null } : {}),
+        ...(dto.cornerPlot !== undefined ? { cornerPlot: dto.cornerPlot.trim() || null } : {}),
+        ...(dto.nearbyFacilities !== undefined ? { nearbyFacilities: dto.nearbyFacilities.trim() || null } : {}),
+        ...(dto.handoverDate !== undefined ? { handoverDate: dto.handoverDate.trim() || null } : {}),
         status: project.status === ShareProjectStatus.REJECTED ? ShareProjectStatus.DRAFT : project.status,
       } as any, { transaction });
       await this.syncAssets(uuid, dto, transaction);
@@ -1409,6 +1444,13 @@ export class ShareProjectService implements OnModuleInit {
         approxSizeSqFt: approxSize !== null ? approxSize.toString() : null,
         perSqFtRate: perSqFt !== null ? perSqFt.toString() : null,
         totalApproxCost: approxCost !== null ? approxCost.toString() : null,
+        landSize: dto.landSize?.trim() || null,
+        proposedFlats: dto.proposedFlats !== undefined ? Number(dto.proposedFlats) : null,
+        apartmentsPerFloor: dto.apartmentsPerFloor !== undefined ? Number(dto.apartmentsPerFloor) : null,
+        landFacing: dto.landFacing?.trim() || null,
+        cornerPlot: dto.cornerPlot?.trim() || null,
+        nearbyFacilities: dto.nearbyFacilities?.trim() || null,
+        handoverDate: dto.handoverDate?.trim() || null,
       } as any, { transaction });
     await this.syncAssets(project.uuid, dto, transaction);
     await transaction.commit();
@@ -1710,6 +1752,16 @@ export class ShareProjectService implements OnModuleInit {
         'expectedAnnualReturn',
         'startDate',
         'endDate',
+        'approxSizeSqFt',
+        'perSqFtRate',
+        'totalApproxCost',
+        'landSize',
+        'proposedFlats',
+        'apartmentsPerFloor',
+        'landFacing',
+        'cornerPlot',
+        'nearbyFacilities',
+        'handoverDate',
         'description',
         'status',
         'categoryId',
