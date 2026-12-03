@@ -196,6 +196,7 @@ export class ShareProjectService implements OnModuleInit {
       contactAddress: string;
       contactAddressEn: string;
       landingSectionColors: Record<string, string>;
+      pricingDisplayMode: string;
       updatedAt?: string;
     };
     expiry: number;
@@ -3108,7 +3109,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3202,6 +3203,11 @@ export class ShareProjectService implements OnModuleInit {
       }
     }
 
+    const rawDisplayMode = map.get('pricing_display_mode')?.value || 'both';
+    const pricingDisplayMode = ['both', 'landing', 'pricing', 'none'].includes(rawDisplayMode)
+      ? rawDisplayMode
+      : 'both';
+
     const data = {
       heroImageUrl: heroSliderImages[0] || heroImageUrl,
       heroSliderImages,
@@ -3212,7 +3218,9 @@ export class ShareProjectService implements OnModuleInit {
       contactAddress: map.get('contact_address')?.value || 'গুলশান-২, ঢাকা ১২১২, বাংলাদেশ',
       contactAddressEn: map.get('contact_address_en')?.value || 'Gulshan-2, Dhaka 1212, Bangladesh',
       landingSectionColors,
+      pricingDisplayMode,
       updatedAt:
+        map.get('pricing_display_mode')?.updatedAt ||
         sectionColorsEntry?.updatedAt ||
         sliderEntry?.updatedAt ||
         map.get('hero_image_url')?.updatedAt ||
@@ -3294,7 +3302,20 @@ export class ShareProjectService implements OnModuleInit {
     contactAddress?: string;
     contactAddressEn?: string;
     landingSectionColors?: Record<string, string>;
+    pricingDisplayMode?: string;
   }) {
+    if (dto.pricingDisplayMode !== undefined) {
+      const mode = ['both', 'landing', 'pricing', 'none'].includes(String(dto.pricingDisplayMode))
+        ? String(dto.pricingDisplayMode)
+        : 'both';
+      await this.sequelize.query(
+        `INSERT INTO share_site_settings (key, value, updated_at)
+         VALUES ('pricing_display_mode', :val, NOW())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        { replacements: { val: mode } },
+      );
+    }
+
     if (dto.landingSectionColors && typeof dto.landingSectionColors === 'object' && !Array.isArray(dto.landingSectionColors)) {
       const sanitized: Record<string, string> = {};
       for (const [k, v] of Object.entries(dto.landingSectionColors)) {
