@@ -195,6 +195,7 @@ export class ShareProjectService implements OnModuleInit {
       contactEmail: string;
       contactAddress: string;
       contactAddressEn: string;
+      landingSectionColors: Record<string, string>;
       updatedAt?: string;
     };
     expiry: number;
@@ -3107,7 +3108,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3184,6 +3185,23 @@ export class ShareProjectService implements OnModuleInit {
       }
     }
 
+    let landingSectionColors: Record<string, string> = {};
+    const sectionColorsEntry = map.get('landing_section_colors');
+    if (sectionColorsEntry?.value) {
+      try {
+        const parsed = JSON.parse(sectionColorsEntry.value);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'string' && v.trim()) {
+              landingSectionColors[k] = v.trim();
+            }
+          }
+        }
+      } catch {
+        landingSectionColors = {};
+      }
+    }
+
     const data = {
       heroImageUrl: heroSliderImages[0] || heroImageUrl,
       heroSliderImages,
@@ -3193,7 +3211,13 @@ export class ShareProjectService implements OnModuleInit {
       contactEmail: map.get('contact_email')?.value || 'malikana@gmail.com',
       contactAddress: map.get('contact_address')?.value || 'গুলশান-২, ঢাকা ১২১২, বাংলাদেশ',
       contactAddressEn: map.get('contact_address_en')?.value || 'Gulshan-2, Dhaka 1212, Bangladesh',
-      updatedAt: sliderEntry?.updatedAt || map.get('hero_image_url')?.updatedAt || map.get('site_logo_url')?.updatedAt || undefined,
+      landingSectionColors,
+      updatedAt:
+        sectionColorsEntry?.updatedAt ||
+        sliderEntry?.updatedAt ||
+        map.get('hero_image_url')?.updatedAt ||
+        map.get('site_logo_url')?.updatedAt ||
+        undefined,
     };
     this.siteSettingsCache = { data, expiry: now + 30_000 };
     return data;
@@ -3269,7 +3293,29 @@ export class ShareProjectService implements OnModuleInit {
     contactEmail?: string;
     contactAddress?: string;
     contactAddressEn?: string;
+    landingSectionColors?: Record<string, string>;
   }) {
+    if (dto.landingSectionColors && typeof dto.landingSectionColors === 'object' && !Array.isArray(dto.landingSectionColors)) {
+      const sanitized: Record<string, string> = {};
+      for (const [k, v] of Object.entries(dto.landingSectionColors)) {
+        const key = String(k || '').trim();
+        const val = String(v || '').trim();
+        if (key && /^#[0-9a-fA-F]{3,8}$|^rgb(a)?\([^)]+\)$/.test(val)) {
+          sanitized[key] = val;
+        }
+      }
+      if (Object.keys(sanitized).length === 0) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'landing_section_colors'`);
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES ('landing_section_colors', :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { val: JSON.stringify(sanitized) } },
+        );
+      }
+    }
+
     if (Array.isArray(dto.partnerLogos)) {
       let existingLogos: string[] = [];
       const [existingPartnerRow] = (await this.sequelize.query(

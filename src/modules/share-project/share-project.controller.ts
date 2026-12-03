@@ -1071,6 +1071,7 @@ export class ShareProjectController {
       contactEmail?: string;
       contactAddress?: string;
       contactAddressEn?: string;
+      landingSectionColors?: Record<string, string>;
     },
   ) {
     return this.service.updateAdminSiteSettings(body);
