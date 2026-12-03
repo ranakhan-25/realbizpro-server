@@ -1056,6 +1056,17 @@ export class ShareProjectController {
     return res.end(result.buffer);
   }
 
+  @Public()
+  @Get('public/site-settings/projects-banner-image')
+  async publicProjectsBannerImage(@Res() res: any) {
+    const result = await this.service.getSiteSettingImageBuffer('projects_banner_image_url', '/image/images1.jpg');
+    if (result.redirectUrl) return res.redirect(result.redirectUrl);
+    if (!result.buffer) return res.status(404).send('Not found');
+    res.setHeader('Content-Type', result.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    return res.end(result.buffer);
+  }
+
   @ApiBearerAuth()
   @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
   @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
@@ -1073,6 +1084,7 @@ export class ShareProjectController {
       contactAddressEn?: string;
       landingSectionColors?: Record<string, string>;
       pricingDisplayMode?: string;
+      projectsBannerImageUrl?: string;
     },
   ) {
     return this.service.updateAdminSiteSettings(body);

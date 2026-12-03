@@ -197,6 +197,7 @@ export class ShareProjectService implements OnModuleInit {
       contactAddressEn: string;
       landingSectionColors: Record<string, string>;
       pricingDisplayMode: string;
+      projectsBannerImageUrl: string;
       updatedAt?: string;
     };
     expiry: number;
@@ -3109,7 +3110,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3219,7 +3220,13 @@ export class ShareProjectService implements OnModuleInit {
       contactAddressEn: map.get('contact_address_en')?.value || 'Gulshan-2, Dhaka 1212, Bangladesh',
       landingSectionColors,
       pricingDisplayMode,
+      projectsBannerImageUrl: resolveImg(
+        'projects_banner_image_url',
+        '/realbizpro/api/v1/share-project/public/site-settings/projects-banner-image',
+        '/image/images1.jpg',
+      ),
       updatedAt:
+        map.get('projects_banner_image_url')?.updatedAt ||
         map.get('pricing_display_mode')?.updatedAt ||
         sectionColorsEntry?.updatedAt ||
         sliderEntry?.updatedAt ||
@@ -3303,6 +3310,7 @@ export class ShareProjectService implements OnModuleInit {
     contactAddressEn?: string;
     landingSectionColors?: Record<string, string>;
     pricingDisplayMode?: string;
+    projectsBannerImageUrl?: string;
   }) {
     if (dto.pricingDisplayMode !== undefined) {
       const mode = ['both', 'landing', 'pricing', 'none'].includes(String(dto.pricingDisplayMode))
@@ -3418,6 +3426,7 @@ export class ShareProjectService implements OnModuleInit {
       ['contact_email', dto.contactEmail],
       ['contact_address', dto.contactAddress],
       ['contact_address_en', dto.contactAddressEn],
+      ['projects_banner_image_url', dto.projectsBannerImageUrl],
     ];
     for (const [key, raw] of entries) {
       if (raw === undefined) continue;
