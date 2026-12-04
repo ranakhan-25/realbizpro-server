@@ -1783,10 +1783,37 @@ export class ShareProjectService implements OnModuleInit {
       order: [['publishedAt', 'DESC']],
     });
     const categoryIds = [...new Set(rows.map((row) => row.categoryId))];
-    const [categories, confirmedMap] = await Promise.all([
+    const projectUuids = rows.map((r) => r.uuid);
+    const [categories, confirmedMap, projectImages] = await Promise.all([
       categoryIds.length ? this.categoryModel.findAll({ where: { id: categoryIds } }) : Promise.resolve([]),
-      this.getConfirmedInvestmentSums(rows.map((r) => r.uuid)),
+      this.getConfirmedInvestmentSums(projectUuids),
+      projectUuids.length
+        ? this.imageModel.findAll({
+            where: { projectId: projectUuids },
+            attributes: [
+              'id',
+              'uuid',
+              'projectId',
+              'altText',
+              'sortOrder',
+              [
+                Sequelize.literal(
+                  `CASE WHEN url LIKE 'data:%' THEN CONCAT('/realbizpro/api/v1/share-project/public/projects/', project_uuid, '/images/', id) ELSE url END`,
+                ),
+                'url',
+              ],
+            ],
+            order: [['sortOrder', 'ASC']],
+            raw: true,
+          })
+        : Promise.resolve([]),
     ]);
+    const imagesByProject = new Map<string, any[]>();
+    for (const img of projectImages as any[]) {
+      const list = imagesByProject.get(img.projectId) || [];
+      list.push(img);
+      imagesByProject.set(img.projectId, list);
+    }
     const categoryById = new Map(categories.map((category) => [category.id, { id: category.id, uuid: category.uuid, name: category.name, code: category.code }]));
     const data = rows.map((row) => {
       const item = this.attachShareAvailability(row.toJSON() as any, confirmedMap.get(row.uuid) || 0);
@@ -1794,6 +1821,7 @@ export class ShareProjectService implements OnModuleInit {
       if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
         item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
       }
+      item.images = imagesByProject.get(row.uuid) || [];
       return item;
     });
     const result = { data, meta: { total: count, page, limit, totalPages: Math.ceil(count / limit) } };
