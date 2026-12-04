@@ -1733,6 +1733,30 @@ export class ShareProjectService implements OnModuleInit {
     return investment;
   }
 
+  async publicStats() {
+    const [liveProjects, [invRow]] = await Promise.all([
+      this.projectModel.count({ where: { status: ShareProjectStatus.PUBLISHED } }),
+      this.sequelize.query(
+        `SELECT
+           COUNT(DISTINCT COALESCE(NULLIF(LOWER(investor_email), ''), NULLIF(investor_phone, ''), investor_id::text))::int AS active_shareholders,
+           COALESCE(SUM(total_amount), 0)::numeric AS total_collected,
+           COALESCE(SUM(quantity), 0)::int AS total_shares_sold
+         FROM share_project_investments
+         WHERE status = :status AND deleted_at IS NULL`,
+        {
+          replacements: { status: ShareProjectInvestmentStatus.CONFIRMED },
+          type: 'SELECT' as any,
+        },
+      ) as unknown as Promise<Array<{ active_shareholders: number; total_collected: string | number; total_shares_sold: number }>>,
+    ]);
+    return {
+      activeShareholders: Number(invRow?.active_shareholders || 0),
+      liveProjects: Number(liveProjects || 0),
+      totalCollected: Number(invRow?.total_collected || 0),
+      totalSharesSold: Number(invRow?.total_shares_sold || 0),
+    };
+  }
+
   async publicList(page = 1, limit = 10) {
     const cacheKey = `${page}_${limit}`;
     const now = Date.now();

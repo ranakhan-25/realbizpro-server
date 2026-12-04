@@ -607,6 +607,11 @@ export class ShareProjectController {
     return this.service.categoryList(true);
   }
   @Public()
+  @Get('public/stats')
+  publicStats() {
+    return this.service.publicStats();
+  }
+  @Public()
   @Get('public/locations')
   publicLocations(
     @Query('search') search?: string,
