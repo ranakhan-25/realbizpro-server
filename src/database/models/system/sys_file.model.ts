@@ -50,7 +50,7 @@ export class SysFileModel extends BaseModel<
     unique: true,
     allowNull: true,
   })
-  filePath!: string;
+  declare filePath: string;
 
   @Column({
     type: DataType.STRING,
