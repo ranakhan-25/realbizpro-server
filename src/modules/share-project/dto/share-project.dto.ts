@@ -1,6 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsArray, IsBoolean, IsDateString, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+
+function parseMultipartArray({ value }: { value: unknown }) {
+  if (typeof value !== 'string') return value;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : value;
+  } catch {
+    return value;
+  }
+}
 
 export class ShareProjectAssetDto {
   @IsString() url: string;
@@ -12,7 +22,7 @@ export class ShareProjectAssetDto {
 
 export class CreateShareProjectDto {
   @ApiProperty() @IsString() @IsNotEmpty() name: string;
-  @ApiProperty() @IsInt() categoryId: number;
+  @ApiProperty() @Type(() => Number) @IsInt() categoryId: number;
   @ApiProperty() @IsString() @IsNotEmpty() description: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() location?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() thumbnailUrl?: string;
@@ -24,8 +34,8 @@ export class CreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) expectedAnnualReturn?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsDateString() startDate?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsDateString() endDate?: string;
-  @ApiProperty({ required: false }) @IsOptional() @IsArray() images?: ShareProjectAssetDto[];
-  @ApiProperty({ required: false }) @IsOptional() @IsArray() documents?: ShareProjectAssetDto[];
+  @ApiProperty({ required: false }) @IsOptional() @Transform(parseMultipartArray) @IsArray() images?: ShareProjectAssetDto[];
+  @ApiProperty({ required: false }) @IsOptional() @Transform(parseMultipartArray) @IsArray() documents?: ShareProjectAssetDto[];
   @ApiProperty({ required: false }) @IsOptional() @IsString() creatorName?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() creatorEmail?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() creatorPhone?: string;
@@ -57,7 +67,7 @@ export class CreateShareProjectDto {
 
 export class PublicCreateShareProjectDto {
   @ApiProperty() @IsString() @IsNotEmpty() name: string;
-  @ApiProperty() @IsInt() categoryId: number;
+  @ApiProperty() @Type(() => Number) @IsInt() categoryId: number;
   @ApiProperty() @IsString() @IsNotEmpty() description: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() location?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() thumbnailUrl?: string;
@@ -69,8 +79,8 @@ export class PublicCreateShareProjectDto {
   @ApiProperty({ required: false }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) expectedAnnualReturn?: number;
   @ApiProperty({ required: false }) @IsOptional() @IsDateString() startDate?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsDateString() endDate?: string;
-  @ApiProperty({ required: false }) @IsOptional() @IsArray() images?: ShareProjectAssetDto[];
-  @ApiProperty({ required: false }) @IsOptional() @IsArray() documents?: ShareProjectAssetDto[];
+  @ApiProperty({ required: false }) @IsOptional() @Transform(parseMultipartArray) @IsArray() images?: ShareProjectAssetDto[];
+  @ApiProperty({ required: false }) @IsOptional() @Transform(parseMultipartArray) @IsArray() documents?: ShareProjectAssetDto[];
   @ApiProperty() @IsString() @IsNotEmpty() creatorName: string;
   @ApiProperty() @IsString() @IsNotEmpty() creatorEmail: string;
   @ApiProperty() @IsString() @IsNotEmpty() creatorPhone: string;

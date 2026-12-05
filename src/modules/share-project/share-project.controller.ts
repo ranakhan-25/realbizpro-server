@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -12,11 +13,17 @@ import {
   Req,
   Res,
   UseGuards,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConsumes,
   ApiTags,
 } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { existsSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import { Public } from '../../common/decorators/public.decorator';
 import { ShareUserRole } from '../../database/models/share-user/share-user.model';
 import { ShareProjectStatus } from '../../database/models/share-project/share-project.model';
@@ -37,22 +44,36 @@ import {
   ToggleOwnerLeadPermitDto,
 } from './dto/share-project.dto';
 import { ShareProjectService } from './share-project.service';
+import { S3minioService } from '../engine/s3minio/s3minio.service';
+
+const MAX_PROJECT_VIDEO_SIZE = 200 * 1024 * 1024;
+const PROJECT_MULTIPART_LIMITS = {
+  limits: {
+    fileSize: MAX_PROJECT_VIDEO_SIZE,
+    fieldSize: 50 * 1024 * 1024,
+  },
+};
 
 @ApiTags('Share Project')
 @Controller('share-project')
 export class ShareProjectController {
   constructor(
     private readonly service: ShareProjectService,
+    private readonly fileStorage: S3minioService,
   ) {}
 
   @ApiBearerAuth()
   @UseGuards(ShareUserAuthGuard)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('projectVideo', PROJECT_MULTIPART_LIMITS))
   @Post('owner/projects')
   create(
     @Req() req: any,
     @Body() dto: CreateShareProjectDto,
+    @UploadedFile() projectVideo?: Express.Multer.File,
   ) {
-    return this.service.create(req.user.id, dto);
+    this.validateProjectVideo(projectVideo);
+    return this.service.create(req.user.id, dto, projectVideo);
   }
   @ApiBearerAuth()
   @UseGuards(ShareUserAuthGuard)
@@ -632,11 +653,15 @@ export class ShareProjectController {
     });
   }
   @Public()
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('projectVideo', PROJECT_MULTIPART_LIMITS))
   @Post('public/projects')
   publicCreateProject(
     @Body() dto: PublicCreateShareProjectDto,
+    @UploadedFile() projectVideo?: Express.Multer.File,
   ) {
-    return this.service.publicCreateProject(dto);
+    this.validateProjectVideo(projectVideo);
+    return this.service.publicCreateProject(dto, projectVideo);
   }
   @Public()
   @Post('public/investments/request')
@@ -901,7 +926,28 @@ export class ShareProjectController {
         return res.send(buffer);
       }
     }
+    if (url.startsWith('minio://')) {
+      const key = url.slice('minio://'.length);
+      try {
+        const { presignedUrl } = await this.fileStorage.generatePresignedDownloadUrl(key);
+        return res.redirect(presignedUrl);
+      } catch (error) {
+        const uploadsRoot = resolve(process.cwd(), 'uploads');
+        const localPath = resolve(uploadsRoot, key);
+        if (!localPath.startsWith(`${uploadsRoot}${sep}`) || !existsSync(localPath)) {
+          throw error;
+        }
+        res.setHeader('Content-Type', doc.fileType || 'application/octet-stream');
+        return res.sendFile(localPath);
+      }
+    }
     return res.redirect(url);
+  }
+
+  private validateProjectVideo(file?: Express.Multer.File) {
+    if (file && (!file.mimetype.startsWith('video/') || file.size === 0)) {
+      throw new BadRequestException('Please upload a valid video file');
+    }
   }
 
   @Public()

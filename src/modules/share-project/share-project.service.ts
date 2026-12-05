@@ -29,6 +29,7 @@ import {
 } from './dto/share-project.dto';
 import { BANGLADESH_DIVISIONS, ALL_BANGLADESH_DISTRICTS } from '../locations/locations.data';
 import { EmailService } from '../email/email.service';
+import { S3minioService } from '../engine/s3minio/s3minio.service';
 import * as argon2 from 'argon2';
 
 @Injectable()
@@ -48,6 +49,7 @@ export class ShareProjectService implements OnModuleInit {
     @InjectModel(ShareProjectFavorite) private readonly favoriteModel: typeof ShareProjectFavorite,
     private readonly sequelize: Sequelize,
     private readonly emailService: EmailService,
+    private readonly fileStorage: S3minioService,
     @Optional() private readonly mailerService?: MailerService,
     @Optional() private readonly configService?: ConfigService,
     @Optional() private readonly sslcommerzService?: SslcommerzService,
@@ -114,6 +116,7 @@ export class ShareProjectService implements OnModuleInit {
     } catch (err) {
       console.error('Failed to ensure share-project analytics tables:', err);
     }
+
   }
 
   private thumbnailProjectionLiteral() {
@@ -314,6 +317,22 @@ export class ShareProjectService implements OnModuleInit {
     if (writes.length) await Promise.all(writes);
   }
 
+  private async storeProjectVideo(file: Express.Multer.File, ownerId: number) {
+    const storedFile = await this.fileStorage.uploadFile(
+      file,
+      { pathFolder: 'share-project/videos' },
+      ownerId,
+    );
+    if (!storedFile.filePath) {
+      throw new BadRequestException('Project video storage did not return a file path');
+    }
+    return {
+      title: 'Project Video',
+      url: `minio://${storedFile.filePath}`,
+      fileType: file.mimetype,
+    };
+  }
+
   private projectIncludes() {
     return [] as any;
   }
@@ -357,11 +376,17 @@ export class ShareProjectService implements OnModuleInit {
     return item;
   }
 
-  async create(ownerId: number, dto: CreateShareProjectDto) {
+  async create(ownerId: number, dto: CreateShareProjectDto, projectVideo?: Express.Multer.File) {
     const [, { user, email }] = await Promise.all([
       this.ensureCategory(dto.categoryId),
       this.getShareUserIdentity(ownerId),
     ]);
+    const videoDocument = projectVideo
+      ? await this.storeProjectVideo(projectVideo, ownerId)
+      : undefined;
+    const assetsDto = videoDocument
+      ? { ...dto, documents: [...(dto.documents || []), videoDocument] }
+      : dto;
     const transaction = await this.sequelize.transaction();
     let project: ShareProject;
     try {
@@ -423,7 +448,7 @@ export class ShareProjectService implements OnModuleInit {
         status: ShareProjectStatus.DRAFT,
       } as any, { transaction });
       await Promise.all([
-        this.syncAssets(project.uuid, dto, transaction, true),
+        this.syncAssets(project.uuid, assetsDto, transaction, true),
         this.historyModel.create(
           { projectId: project.uuid, fromStatus: ShareProjectStatus.DRAFT, toStatus: ShareProjectStatus.DRAFT, changedBy: ownerId, note: 'Draft created' },
           { transaction },
@@ -459,6 +484,14 @@ export class ShareProjectService implements OnModuleInit {
     }
     return this.sequelize.transaction(async (transaction) => {
       const fromStatus = project.status;
+      const savedVideo = await this.documentModel.findOne({
+        where: { projectId: uuid, title: 'Project Video' },
+        transaction,
+      });
+      const includesSavedVideo = dto.documents?.some((document) => document.title === 'Project Video');
+      const assetsDto = savedVideo && !includesSavedVideo
+        ? { ...dto, documents: [...(dto.documents || []), savedVideo.toJSON()] }
+        : dto;
       const approxSize = dto.approxSizeSqFt !== undefined ? Number(dto.approxSizeSqFt) : null;
       const perSqFt = dto.perSqFtRate !== undefined ? Number(dto.perSqFtRate) : null;
       const approxCost =
@@ -514,7 +547,7 @@ export class ShareProjectService implements OnModuleInit {
         ...(dto.handoverDate !== undefined ? { handoverDate: dto.handoverDate.trim() || null } : {}),
         status: project.status === ShareProjectStatus.REJECTED ? ShareProjectStatus.DRAFT : project.status,
       } as any, { transaction });
-      await this.syncAssets(uuid, dto, transaction);
+      await this.syncAssets(uuid, assetsDto, transaction);
       await this.historyModel.create({ projectId: uuid, fromStatus, toStatus: project.status, changedBy: ownerId, note: 'Project details updated' }, { transaction });
       this.clearPublicCache();
       return project.toJSON();
@@ -1262,7 +1295,13 @@ export class ShareProjectService implements OnModuleInit {
       };
     }
     item.category = category ? { id: category.id, uuid: category.uuid, name: category.name, code: category.code } : null;
-    item.documents = documents.map((doc) => doc.toJSON());
+    item.documents = documents.map((doc) => {
+      const document = doc.toJSON();
+      if (typeof document.url === 'string' && document.url.startsWith('minio://')) {
+        document.url = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/documents/${document.id}`;
+      }
+      return document;
+    });
     item.images = images.map((img) => img.toJSON());
     if (typeof item.thumbnailUrl === 'string' && item.thumbnailUrl.startsWith('data:image')) {
       item.thumbnailUrl = `/realbizpro/api/v1/share-project/public/projects/${item.uuid}/thumbnail`;
@@ -1382,7 +1421,7 @@ export class ShareProjectService implements OnModuleInit {
     };
   }
 
-  async publicCreateProject(dto: PublicCreateShareProjectDto) {
+  async publicCreateProject(dto: PublicCreateShareProjectDto, projectVideo?: Express.Multer.File) {
     await this.ensureCategory(dto.categoryId);
     let owner = await this.shareUserModel.findOne({ where: { email: dto.creatorEmail } });
     if (!owner) {
@@ -1397,6 +1436,12 @@ export class ShareProjectService implements OnModuleInit {
         emailVerified: false,
       } as any);
     }
+    const videoDocument = projectVideo
+      ? await this.storeProjectVideo(projectVideo, owner.id)
+      : undefined;
+    const assetsDto = videoDocument
+      ? { ...dto, documents: [...(dto.documents || []), videoDocument] }
+      : dto;
     const transaction = await this.sequelize.transaction();
     let project: ShareProject;
     try {
@@ -1455,7 +1500,7 @@ export class ShareProjectService implements OnModuleInit {
         nearbyFacilities: dto.nearbyFacilities?.trim() || null,
         handoverDate: dto.handoverDate?.trim() || null,
       } as any, { transaction });
-    await this.syncAssets(project.uuid, dto, transaction);
+    await this.syncAssets(project.uuid, assetsDto, transaction);
     await transaction.commit();
     this.clearPublicCache();
     } catch (error) {
@@ -1893,7 +1938,7 @@ export class ShareProjectService implements OnModuleInit {
           'fileType',
           [
             Sequelize.literal(
-              `CASE WHEN url LIKE 'data:%' THEN CONCAT('/realbizpro/api/v1/share-project/public/projects/', project_uuid, '/documents/', id) ELSE url END`,
+              `CASE WHEN url LIKE 'data:%' OR url LIKE 'minio://%' THEN CONCAT('/realbizpro/api/v1/share-project/public/projects/', project_uuid, '/documents/', id) ELSE url END`,
             ),
             'url',
           ],

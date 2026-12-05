@@ -21,10 +21,12 @@ import { SysUser } from '../../database/models/system/sys_user.model';
 import { ShareProjectController } from './share-project.controller';
 import { ShareProjectService } from './share-project.service';
 import { SslcommerzService } from '../system/subscription-payments/sslcommerz.service';
+import { S3minioModule } from '../engine/s3minio/s3minio.module';
 
 @Module({
   imports: [
     ShareUserModule,
+    S3minioModule,
     ConfigModule,
     JwtModule.register({}),
     SequelizeModule.forFeature([
