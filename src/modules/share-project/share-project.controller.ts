@@ -1086,6 +1086,17 @@ export class ShareProjectController {
   }
 
   @Public()
+  @Get('public/site-settings/gallery-image/:index')
+  async publicGalleryImage(@Param('index') index: string, @Res() res: any) {
+    const result = await this.service.getGalleryImageBuffer(Number(index) || 0);
+    if (result.redirectUrl) return res.redirect(result.redirectUrl);
+    if (!result.buffer) return res.status(404).send('Not found');
+    res.setHeader('Content-Type', result.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    return res.end(result.buffer);
+  }
+
+  @Public()
   @Get('public/site-settings/partner-logo/:index')
   async publicPartnerLogo(@Param('index') index: string, @Res() res: any) {
     const result = await this.service.getPartnerLogoBuffer(Number(index) || 0);
@@ -1127,6 +1138,7 @@ export class ShareProjectController {
     body: {
       heroImageUrl?: string;
       heroSliderImages?: string[];
+      galleryImages?: string[];
       partnerLogos?: string[];
       siteLogoUrl?: string;
       contactPhone?: string;

@@ -193,6 +193,7 @@ export class ShareProjectService implements OnModuleInit {
     data: {
       heroImageUrl: string;
       heroSliderImages: string[];
+      galleryImages: string[];
       siteLogoUrl: string;
       contactPhone: string;
       contactEmail: string;
@@ -3207,7 +3208,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3261,6 +3262,29 @@ export class ShareProjectService implements OnModuleInit {
       heroSliderImages = [heroImageUrl];
     }
 
+    let galleryImages: string[] = [];
+    const galleryEntry = map.get('gallery_images');
+    if (galleryEntry?.value) {
+      try {
+        const parsed = JSON.parse(galleryEntry.value);
+        if (Array.isArray(parsed)) {
+          galleryImages = parsed
+            .slice(0, 12)
+            .map((item, idx) => {
+              const s = String(item || '').trim();
+              if (!s) return '';
+              if (s.startsWith('data:image')) {
+                return `/realbizpro/api/v1/share-project/public/site-settings/gallery-image/${idx}?v=${galleryEntry.ver}`;
+              }
+              return s;
+            })
+            .filter(Boolean);
+        }
+      } catch {
+        galleryImages = [];
+      }
+    }
+
     let partnerLogos: string[] = [];
     const partnerEntry = map.get('partner_logos');
     if (partnerEntry?.value) {
@@ -3309,6 +3333,7 @@ export class ShareProjectService implements OnModuleInit {
     const data = {
       heroImageUrl: heroSliderImages[0] || heroImageUrl,
       heroSliderImages,
+      galleryImages,
       partnerLogos,
       siteLogoUrl: resolveImg('site_logo_url', '/realbizpro/api/v1/share-project/public/site-settings/logo', '/image/logo.jpeg'),
       contactPhone: map.get('contact_phone')?.value || '01897621295',
@@ -3323,6 +3348,7 @@ export class ShareProjectService implements OnModuleInit {
         '/image/images1.jpg',
       ),
       updatedAt:
+        galleryEntry?.updatedAt ||
         map.get('projects_banner_image_url')?.updatedAt ||
         map.get('pricing_display_mode')?.updatedAt ||
         sectionColorsEntry?.updatedAt ||
@@ -3338,6 +3364,27 @@ export class ShareProjectService implements OnModuleInit {
   async getHeroSlideImageBuffer(index: number) {
     const [row] = (await this.sequelize.query(
       `SELECT value FROM share_site_settings WHERE key = 'hero_slider_images' LIMIT 1`,
+      { type: 'SELECT' as any },
+    )) as any[];
+    if (!row?.value) return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
+    try {
+      const parsed = JSON.parse(String(row.value));
+      const raw = Array.isArray(parsed) ? String(parsed[index] || '') : '';
+      if (!raw) return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
+      if (raw.startsWith('data:image')) {
+        const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (!match) return { buffer: null, contentType: null, redirectUrl: null };
+        return { buffer: Buffer.from(match[2], 'base64'), contentType: match[1], redirectUrl: null };
+      }
+      return { buffer: null, contentType: null, redirectUrl: raw };
+    } catch {
+      return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
+    }
+  }
+
+  async getGalleryImageBuffer(index: number) {
+    const [row] = (await this.sequelize.query(
+      `SELECT value FROM share_site_settings WHERE key = 'gallery_images' LIMIT 1`,
       { type: 'SELECT' as any },
     )) as any[];
     if (!row?.value) return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
@@ -3399,6 +3446,7 @@ export class ShareProjectService implements OnModuleInit {
   async updateAdminSiteSettings(dto: {
     heroImageUrl?: string;
     heroSliderImages?: string[];
+    galleryImages?: string[];
     partnerLogos?: string[];
     siteLogoUrl?: string;
     contactPhone?: string;
@@ -3475,6 +3523,43 @@ export class ShareProjectService implements OnModuleInit {
            VALUES ('partner_logos', :val, NOW())
            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
           { replacements: { val: JSON.stringify(resolvedLogos) } },
+        );
+      }
+    }
+
+    if (Array.isArray(dto.galleryImages)) {
+      let existingGallery: string[] = [];
+      const [existingGalleryRow] = (await this.sequelize.query(
+        `SELECT value FROM share_site_settings WHERE key = 'gallery_images' LIMIT 1`,
+        { type: 'SELECT' as any },
+      )) as any[];
+      if (existingGalleryRow?.value) {
+        try {
+          const p = JSON.parse(String(existingGalleryRow.value));
+          if (Array.isArray(p)) existingGallery = p.map((x) => String(x || ''));
+        } catch {}
+      }
+
+      const resolvedGallery = dto.galleryImages
+        .slice(0, 12)
+        .map((item) => {
+          const s = String(item || '').trim();
+          const m = s.match(/\/gallery-image\/(\d+)/);
+          if (m && existingGallery[Number(m[1])]) {
+            return existingGallery[Number(m[1])];
+          }
+          return s;
+        })
+        .filter(Boolean);
+
+      if (resolvedGallery.length === 0) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'gallery_images'`);
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES ('gallery_images', :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { val: JSON.stringify(resolvedGallery) } },
         );
       }
     }
