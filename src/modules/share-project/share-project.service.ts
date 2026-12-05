@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, InternalServerErrorException, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ConfigService } from '@nestjs/config';
@@ -26,11 +26,13 @@ import {
   PublicCreateShareProjectDto,
   PublicInvestmentRequestDto,
   RecordProjectViewDto,
+  ContactInquiryDto,
 } from './dto/share-project.dto';
 import { BANGLADESH_DIVISIONS, ALL_BANGLADESH_DISTRICTS } from '../locations/locations.data';
 import { EmailService } from '../email/email.service';
 import { S3minioService } from '../engine/s3minio/s3minio.service';
 import * as argon2 from 'argon2';
+import * as nodemailer from 'nodemailer';
 
 @Injectable()
 export class ShareProjectService implements OnModuleInit {
@@ -1663,6 +1665,108 @@ export class ShareProjectService implements OnModuleInit {
     }
 
     return investment;
+  }
+
+  // ==================== PUBLIC CONTACT / INQUIRY ====================
+  // Sends the landing-page inquiry form (name/phone/email/address/message)
+  // as an email via SMTP (nodemailer, MAIL_* env). No mailer module is
+  // registered here — the transport is created directly from ConfigService
+  // so this stays inside the share-project module. SMTP failures throw
+  // instead of returning success, so the frontend never shows a false
+  // "sent" state.
+  private escapeHtml(value: string) {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  private mailEnv(key: string): string | undefined {
+    return (
+      this.configService?.get<string>(key) ??
+      process.env[key] ??
+      undefined
+    );
+  }
+
+  async sendContactInquiry(dto: ContactInquiryDto) {
+    const name = dto.name.trim();
+    const phone = dto.phone.trim();
+    const email = dto.email.trim();
+    const address = dto.address?.trim() || '';
+    const message = dto.message?.trim() || '';
+
+    const host = this.mailEnv('MAIL_HOST');
+    const port = Number(this.mailEnv('MAIL_PORT') || 587);
+    const user = this.mailEnv('MAIL_USER');
+    const pass = this.mailEnv('MAIL_PASSWORD');
+    const from = this.mailEnv('MAIL_DEFAULT_EMAIL');
+    const to = this.mailEnv('CONTACT_RECIPIENT_EMAIL') || from;
+
+    if (!host || !user || !pass || !from || !to) {
+      throw new InternalServerErrorException(
+        'Email is not configured on the server. Please set MAIL_HOST, MAIL_PORT, MAIL_USER, MAIL_PASSWORD, MAIL_DEFAULT_EMAIL and CONTACT_RECIPIENT_EMAIL.',
+      );
+    }
+
+    const secure =
+      this.mailEnv('MAIL_SECURE') === 'true' || port === 465;
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: { user, pass },
+      requireTLS: this.mailEnv('MAIL_REQUIRE_TLS') === 'true',
+    });
+
+    const fieldRows: Array<[string, string]> = [
+      ['নাম / Name', name],
+      ['ফোন / Phone', phone],
+      ['ইমেইল / Email', email],
+      ['ঠিকানা / Address', address || '—'],
+      ['বার্তা / Message', message || '—'],
+    ];
+    const htmlRows = fieldRows
+      .map(
+        ([label, value]) =>
+          `<tr><td style="padding:8px 0;color:#64748b;vertical-align:top;width:170px;">${label}</td><td style="padding:8px 0;font-weight:600;color:#0f172a;">${this.escapeHtml(value).replace(/\n/g, '<br>')}</td></tr>`,
+      )
+      .join('');
+    const textBody = fieldRows
+      .map(([label, value]) => `${label}: ${value}`)
+      .join('\n');
+
+    try {
+      await transporter.sendMail({
+        from: `"Share Project" <${from}>`,
+        to,
+        replyTo: email,
+        subject: `[Share Project] নতুন অনুসন্ধান — ${name}`,
+        text: `Share Project-এ নতুন অনুসন্ধান এসেছে।\n\n${textBody}`,
+        html: `
+          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+            <div style="border-bottom: 2px solid #10b981; padding-bottom: 16px; margin-bottom: 20px;">
+              <h2 style="color: #0f172a; margin: 0; font-size: 20px;">Share Project — নতুন অনুসন্ধান</h2>
+            </div>
+            <p style="color: #334155; font-size: 14px; line-height: 1.6;">ওয়েবসাইটের অনুসন্ধান ফর্ম থেকে একটি নতুন বার্তা এসেছে।</p>
+            <table style="width: 100%; border-collapse: collapse; font-size: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 16px;">${htmlRows}</table>
+            <p style="color: #64748b; font-size: 13px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">উত্তর দিতে sender-এর ইমেইলে reply করুন।</p>
+          </div>
+        `,
+      });
+    } catch (err) {
+      console.error('Failed to send contact inquiry email:', err);
+      throw new InternalServerErrorException(
+        'Failed to send your message. Please try again later.',
+      );
+    }
+
+    return {
+      success: true,
+      message: 'Your inquiry has been sent. Our team will contact you soon.',
+    };
   }
 
   async reviewInvestment(uuid: string, reviewerId: number, approved: boolean, reason?: string) {

@@ -42,6 +42,7 @@ import {
   PublicInvestmentRequestDto,
   RecordProjectViewDto,
   ToggleOwnerLeadPermitDto,
+  ContactInquiryDto,
 } from './dto/share-project.dto';
 import { ShareProjectService } from './share-project.service';
 import { S3minioService } from '../engine/s3minio/s3minio.service';
@@ -671,6 +672,11 @@ export class ShareProjectController {
     return this.service.publicInvestmentRequest(
       dto,
     );
+  }
+  @Public()
+  @Post('public/contact')
+  publicContactInquiry(@Body() dto: ContactInquiryDto) {
+    return this.service.sendContactInquiry(dto);
   }
   @ApiBearerAuth()
   @UseGuards(

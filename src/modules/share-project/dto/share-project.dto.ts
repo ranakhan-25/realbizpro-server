@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsDateString, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEmail, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
 function parseMultipartArray({ value }: { value: unknown }) {
@@ -160,4 +160,12 @@ export class RecordProjectViewDto {
 
 export class ToggleOwnerLeadPermitDto {
   @ApiProperty() @IsBoolean() allowOwnerLeadView: boolean;
+}
+
+export class ContactInquiryDto {
+  @ApiProperty() @IsString() @IsNotEmpty() name: string;
+  @ApiProperty() @IsString() @IsNotEmpty() phone: string;
+  @ApiProperty() @IsEmail() @IsNotEmpty() email: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() address?: string;
+  @ApiProperty({ required: false }) @IsOptional() @IsString() message?: string;
 }
