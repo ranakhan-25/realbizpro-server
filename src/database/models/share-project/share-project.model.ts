@@ -14,6 +14,7 @@ export enum ShareProjectStatus {
   DRAFT = 'draft',
   PENDING = 'pending',
   APPROVED = 'approved',
+  PUBLISH_REQUESTED = 'publish_requested',
   REJECTED = 'rejected',
   PUBLISHED = 'published',
   UNPUBLISHED = 'unpublished',
@@ -24,17 +25,79 @@ export class ShareProject extends BaseModel<ShareProjectAttributes, ShareProject
   @Column({ type: DataType.STRING(40), allowNull: true, unique: true })
   declare code?: string;
 
-  @Column({ type: DataType.STRING(150), allowNull: true })
+  @Column({ type: DataType.TEXT, allowNull: true })
   declare creatorName?: string;
 
   @Column({ type: DataType.STRING(255), allowNull: true })
   declare creatorEmail?: string;
 
-  @Column({ type: DataType.STRING(20), allowNull: true })
+  @Column({ type: DataType.STRING(100), allowNull: true })
   declare creatorPhone?: string;
 
-  @Column({ type: DataType.STRING(255), allowNull: true })
+  @Column({ type: DataType.TEXT, allowNull: true })
   declare companyName?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'user_type' })
+  declare userType?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'nid_number' })
+  declare nidNumber?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'profession' })
+  declare profession?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'designation' })
+  declare designation?: string;
+
+  @Column({ type: DataType.INTEGER, allowNull: true, field: 'member_count' })
+  declare memberCount?: number;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'community_reg_no' })
+  declare communityRegNo?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'community_purpose' })
+  declare communityPurpose?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'business_type' })
+  declare businessType?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'trade_license_no' })
+  declare tradeLicenseNo?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'tin_bin_no' })
+  declare tinBinNo?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'website_url' })
+  declare websiteUrl?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'social_link' })
+  declare socialLink?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'office_address' })
+  declare officeAddress?: string;
+
+  @Column({ type: DataType.DECIMAL(18, 2), allowNull: true, field: 'approx_size_sqft' })
+  declare approxSizeSqFt?: string;
+
+  @Column({ type: DataType.DECIMAL(18, 2), allowNull: true, field: 'per_sqft_rate' })
+  declare perSqFtRate?: string;
+
+  @Column({ type: DataType.DECIMAL(18, 2), allowNull: true, field: 'total_approx_cost' })
+  declare totalApproxCost?: string;
+  @Column({ type: DataType.STRING(120), allowNull: true, field: 'land_size' })
+  declare landSize?: string;
+  @Column({ type: DataType.INTEGER, allowNull: true, field: 'proposed_flats' })
+  declare proposedFlats?: number;
+  @Column({ type: DataType.INTEGER, allowNull: true, field: 'apartments_per_floor' })
+  declare apartmentsPerFloor?: number;
+  @Column({ type: DataType.STRING(40), allowNull: true, field: 'land_facing' })
+  declare landFacing?: string;
+  @Column({ type: DataType.STRING(10), allowNull: true, field: 'corner_plot' })
+  declare cornerPlot?: string;
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'nearby_facilities' })
+  declare nearbyFacilities?: string;
+  @Column({ type: DataType.DATEONLY, allowNull: true, field: 'handover_date' })
+  declare handoverDate?: string;
   @ForeignKey(() => ShareUser)
   @Column({ type: DataType.BIGINT, allowNull: false, field: 'owner_id' })
   declare ownerId: number;
@@ -51,12 +114,14 @@ export class ShareProject extends BaseModel<ShareProjectAttributes, ShareProject
   declare name: string;
   @Column({ type: DataType.TEXT, allowNull: false })
   declare description: string;
-  @Column({ type: DataType.STRING(255), allowNull: true })
+  @Column({ type: DataType.TEXT, allowNull: true })
   declare location?: string;
   @Column({ type: DataType.DECIMAL(18, 2), allowNull: false, field: 'total_investment_amount' })
   declare totalInvestmentAmount: string;
   @Column({ type: DataType.INTEGER, allowNull: false, field: 'total_shares' })
   declare totalShares: number;
+  @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 0, field: 'booked_shares' })
+  declare bookedShares: number;
   @Column({ type: DataType.DECIMAL(18, 2), allowNull: false, field: 'price_per_share' })
   declare pricePerShare: string;
   @Column({ type: DataType.DECIMAL(18, 2), allowNull: false, field: 'minimum_investment' })
@@ -81,6 +146,8 @@ export class ShareProject extends BaseModel<ShareProjectAttributes, ShareProject
   declare submittedAt?: Date;
   @Column({ type: DataType.DATE, allowNull: true, field: 'published_at' })
   declare publishedAt?: Date;
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: 'allow_owner_lead_view' })
+  declare allowOwnerLeadView: boolean;
 
   @HasMany(() => ShareProjectImage, { foreignKey: 'projectId', sourceKey: 'uuid' }) declare images?: ShareProjectImage[];
   @HasMany(() => ShareProjectDocument, { foreignKey: 'projectId', sourceKey: 'uuid' }) declare documents?: ShareProjectDocument[];

@@ -29,10 +29,10 @@ export class ShareUser extends BaseModel<ShareUserAttributes, ShareUserCreationA
   @Column({ type: DataType.STRING(150), allowNull: false })
   declare name: string;
 
-  @Column({ type: DataType.STRING(255), allowNull: false, unique: true })
+  @Column({ type: DataType.STRING(255), allowNull: false })
   declare email: string;
 
-  @Column({ type: DataType.STRING(20), allowNull: true, unique: true })
+  @Column({ type: DataType.STRING(20), allowNull: true })
   declare phone?: string;
 
   @Column({ type: DataType.STRING(255), allowNull: false, field: 'password_hash' })
@@ -67,6 +67,21 @@ export class ShareUser extends BaseModel<ShareUserAttributes, ShareUserCreationA
   @Column({ type: DataType.TEXT, allowNull: true, field: 'refresh_token_hash' })
   declare refreshTokenHash?: string;
 
+  @Column({ type: DataType.JSONB, allowNull: true, defaultValue: {} })
+  declare profile?: Record<string, any>;
+
+  @Column({ type: DataType.STRING(50), allowNull: true, defaultValue: 'seller', field: 'user_type' })
+  declare userType?: string;
+
   @Column({ type: DataType.DATE, allowNull: true, field: 'last_login_at' })
   declare lastLoginAt?: Date;
+
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: 'allow_lead_view' })
+  declare allowLeadView: boolean;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'org_logo_url' })
+  declare orgLogoUrl?: string;
+
+  @Column({ type: DataType.TEXT, allowNull: true, field: 'org_cover_url' })
+  declare orgCoverUrl?: string;
 }
