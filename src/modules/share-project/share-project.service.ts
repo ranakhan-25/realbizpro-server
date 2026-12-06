@@ -1867,7 +1867,11 @@ export class ShareProjectService implements OnModuleInit {
     };
   }
 
-  async listAdminInquiries() {
+  async listAdminInquiries(status?: string) {
+    const filter = String(status || '').trim().toLowerCase();
+    if (filter && !['pending', 'approved', 'denied'].includes(filter)) {
+      throw new BadRequestException('status must be "pending", "approved" or "denied"');
+    }
     const rows = await this.sequelize.query<{
       id: number;
       uuid: string;
@@ -1885,9 +1889,10 @@ export class ShareProjectService implements OnModuleInit {
       `SELECT id, uuid, name, phone, email, address, message, status,
               submitted_at, decided_at, created_at, updated_at
        FROM share_project_inquiries
+       ${filter ? `WHERE status = :status` : ''}
        ORDER BY submitted_at DESC
        LIMIT 100`,
-      { type: QueryTypes.SELECT },
+      { replacements: filter ? { status: filter } : {}, type: QueryTypes.SELECT },
     );
     return {
       data: rows.map((row) => this.mapInquiryRow(row)),
@@ -3496,7 +3501,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video', 'trusted_developer_image', 'experience_stats', 'testimonials')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video', 'trusted_developer_image', 'experience_stats', 'testimonials', 'invest_intro_image', 'inquiry_image')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3689,6 +3694,8 @@ export class ShareProjectService implements OnModuleInit {
       ),
       introVideo: map.get('intro_video')?.value || '',
       trustedDeveloperImage: map.get('trusted_developer_image')?.value || '',
+      investIntroImage: map.get('invest_intro_image')?.value || '',
+      inquiryImage: map.get('inquiry_image')?.value || '',
       experienceStats,
       testimonials,
       updatedAt:
@@ -3803,6 +3810,8 @@ export class ShareProjectService implements OnModuleInit {
     projectsBannerImageUrl?: string;
     introVideo?: string;
     trustedDeveloperImage?: string;
+    investIntroImage?: string;
+    inquiryImage?: string;
     experienceStats?: Array<{ valueBn?: string; valueEn?: string; labelBn?: string; labelEn?: string }>;
     testimonials?: Array<{
       nameBn?: string;
@@ -4020,6 +4029,8 @@ export class ShareProjectService implements OnModuleInit {
       ['projects_banner_image_url', dto.projectsBannerImageUrl],
       ['intro_video', dto.introVideo],
       ['trusted_developer_image', dto.trustedDeveloperImage],
+      ['invest_intro_image', dto.investIntroImage],
+      ['inquiry_image', dto.inquiryImage],
     ];
     for (const [key, raw] of entries) {
       if (raw === undefined) continue;

@@ -683,8 +683,8 @@ export class ShareProjectController {
   @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
   @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
   @Get('admin/inquiries')
-  listAdminInquiries() {
-    return this.service.listAdminInquiries();
+  listAdminInquiries(@Query('status') status?: string) {
+    return this.service.listAdminInquiries(status);
   }
 
   @ApiBearerAuth()
@@ -1175,6 +1175,8 @@ export class ShareProjectController {
       projectsBannerImageUrl?: string;
       introVideo?: string;
       trustedDeveloperImage?: string;
+      investIntroImage?: string;
+      inquiryImage?: string;
       experienceStats?: Array<{ valueBn?: string; valueEn?: string; labelBn?: string; labelEn?: string }>;
       testimonials?: Array<{
         nameBn?: string;
