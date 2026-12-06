@@ -3,7 +3,7 @@ import { InjectModel } from '@nestjs/sequelize';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ConfigService } from '@nestjs/config';
 import { SslcommerzService } from '../system/subscription-payments/sslcommerz.service';
-import { Op, Transaction } from 'sequelize';
+import { Op, QueryTypes, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { ShareUser, ShareUserRole, ShareUserStatus } from '../../database/models/share-user/share-user.model';
 import { ShareProject, ShareProjectStatus } from '../../database/models/share-project/share-project.model';
@@ -33,6 +33,7 @@ import { EmailService } from '../email/email.service';
 import { S3minioService } from '../engine/s3minio/s3minio.service';
 import * as argon2 from 'argon2';
 import * as nodemailer from 'nodemailer';
+import { randomUUID } from 'node:crypto';
 
 @Injectable()
 export class ShareProjectService implements OnModuleInit {
@@ -114,6 +115,25 @@ export class ShareProjectService implements OnModuleInit {
         );
         CREATE INDEX IF NOT EXISTS idx_sp_fav_project ON share_project_favorites(project_uuid);
         CREATE INDEX IF NOT EXISTS idx_sp_fav_user ON share_project_favorites(user_id);
+      `);
+      await this.sequelize.query(`
+        CREATE TABLE IF NOT EXISTS share_project_inquiries (
+          id BIGSERIAL PRIMARY KEY,
+          uuid UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+          name VARCHAR(200) NOT NULL,
+          phone VARCHAR(60) NOT NULL,
+          email VARCHAR(200) NOT NULL,
+          address TEXT NULL,
+          message TEXT NULL,
+          status VARCHAR(20) NOT NULL DEFAULT 'pending',
+          submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          decided_at TIMESTAMPTZ NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          deleted_at TIMESTAMPTZ NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sp_inquiries_status ON share_project_inquiries(status);
+        CREATE INDEX IF NOT EXISTS idx_sp_inquiries_submitted ON share_project_inquiries(submitted_at DESC);
       `);
     } catch (err) {
       console.error('Failed to ensure share-project analytics tables:', err);
@@ -1671,12 +1691,14 @@ export class ShareProjectService implements OnModuleInit {
   }
 
   // ==================== PUBLIC CONTACT / INQUIRY ====================
-  // Sends the landing-page inquiry form (name/phone/email/address/message)
-  // as an email via SMTP (nodemailer, MAIL_* env). No mailer module is
-  // registered here — the transport is created directly from ConfigService
-  // so this stays inside the share-project module. SMTP failures throw
-  // instead of returning success, so the frontend never shows a false
-  // "sent" state.
+  // Saves the landing-page inquiry form (name/phone/email/address/message)
+  // into share_project_inquiries AND sends it as an email via SMTP
+  // (nodemailer, MAIL_* env). No mailer module is registered here — the
+  // transport is created directly from ConfigService so this stays inside
+  // the share-project module. The row is saved first, so an SMTP failure
+  // never loses the inquiry; success is returned when the inquiry is
+  // saved (emailSent tells whether the mail also went out), and an error
+  // is thrown only when both saving and emailing failed.
   private escapeHtml(value: string) {
     return value
       .replace(/&/g, '&amp;')
@@ -1701,6 +1723,28 @@ export class ShareProjectService implements OnModuleInit {
     const address = dto.address?.trim() || '';
     const message = dto.message?.trim() || '';
 
+    // Save FIRST (share_project_inquiries, raw-SQL table created in
+    // onModuleInit) so the submission is never lost even if the email
+    // fails — the admin can always see it in the dashboard. The email
+    // below is unchanged in content; only its failure handling changed:
+    // a failed email no longer discards the inquiry.
+    let saved = false;
+    let inquiryUuid: string | null = null;
+    try {
+      inquiryUuid = randomUUID();
+      await this.sequelize.query(
+        `INSERT INTO share_project_inquiries
+           (uuid, name, phone, email, address, message, status, submitted_at)
+         VALUES (:uuid, :name, :phone, :email, :address, :message, 'pending', NOW())`,
+        {
+          replacements: { uuid: inquiryUuid, name, phone, email, address, message },
+        },
+      );
+      saved = true;
+    } catch (err) {
+      console.error('Failed to save contact inquiry:', err);
+    }
+
     const host = this.mailEnv('MAIL_HOST');
     const port = Number(this.mailEnv('MAIL_PORT') || 587);
     const user = this.mailEnv('MAIL_USER');
@@ -1708,47 +1752,47 @@ export class ShareProjectService implements OnModuleInit {
     const from = this.mailEnv('MAIL_DEFAULT_EMAIL');
     const to = this.mailEnv('CONTACT_RECIPIENT_EMAIL') || from;
 
+    let emailSent = false;
     if (!host || !user || !pass || !from || !to) {
-      throw new InternalServerErrorException(
-        'Email is not configured on the server. Please set MAIL_HOST, MAIL_PORT, MAIL_USER, MAIL_PASSWORD, MAIL_DEFAULT_EMAIL and CONTACT_RECIPIENT_EMAIL.',
+      console.error(
+        'Contact inquiry email not configured (MAIL_HOST, MAIL_PORT, MAIL_USER, MAIL_PASSWORD, MAIL_DEFAULT_EMAIL, CONTACT_RECIPIENT_EMAIL). Inquiry saved, email skipped.',
       );
-    }
+    } else {
+      const secure =
+        this.mailEnv('MAIL_SECURE') === 'true' || port === 465;
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure,
+        auth: { user, pass },
+        requireTLS: this.mailEnv('MAIL_REQUIRE_TLS') === 'true',
+      });
 
-    const secure =
-      this.mailEnv('MAIL_SECURE') === 'true' || port === 465;
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-      requireTLS: this.mailEnv('MAIL_REQUIRE_TLS') === 'true',
-    });
+      const fieldRows: Array<[string, string]> = [
+        ['নাম / Name', name],
+        ['ফোন / Phone', phone],
+        ['ইমেইল / Email', email],
+        ['ঠিকানা / Address', address || '—'],
+        ['বার্তা / Message', message || '—'],
+      ];
+      const htmlRows = fieldRows
+        .map(
+          ([label, value]) =>
+            `<tr><td style="padding:8px 0;color:#64748b;vertical-align:top;width:170px;">${label}</td><td style="padding:8px 0;font-weight:600;color:#0f172a;">${this.escapeHtml(value).replace(/\n/g, '<br>')}</td></tr>`,
+        )
+        .join('');
+      const textBody = fieldRows
+        .map(([label, value]) => `${label}: ${value}`)
+        .join('\n');
 
-    const fieldRows: Array<[string, string]> = [
-      ['নাম / Name', name],
-      ['ফোন / Phone', phone],
-      ['ইমেইল / Email', email],
-      ['ঠিকানা / Address', address || '—'],
-      ['বার্তা / Message', message || '—'],
-    ];
-    const htmlRows = fieldRows
-      .map(
-        ([label, value]) =>
-          `<tr><td style="padding:8px 0;color:#64748b;vertical-align:top;width:170px;">${label}</td><td style="padding:8px 0;font-weight:600;color:#0f172a;">${this.escapeHtml(value).replace(/\n/g, '<br>')}</td></tr>`,
-      )
-      .join('');
-    const textBody = fieldRows
-      .map(([label, value]) => `${label}: ${value}`)
-      .join('\n');
-
-    try {
-      await transporter.sendMail({
-        from: `"Share Project" <${from}>`,
-        to,
-        replyTo: email,
-        subject: `[Share Project] নতুন অনুসন্ধান — ${name}`,
-        text: `Share Project-এ নতুন অনুসন্ধান এসেছে।\n\n${textBody}`,
-        html: `
+      try {
+        await transporter.sendMail({
+          from: `"Share Project" <${from}>`,
+          to,
+          replyTo: email,
+          subject: `[Share Project] নতুন অনুসন্ধান — ${name}`,
+          text: `Share Project-এ নতুন অনুসন্ধান এসেছে।\n\n${textBody}`,
+          html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
             <div style="border-bottom: 2px solid #10b981; padding-bottom: 16px; margin-bottom: 20px;">
               <h2 style="color: #0f172a; margin: 0; font-size: 20px;">Share Project — নতুন অনুসন্ধান</h2>
@@ -1758,9 +1802,17 @@ export class ShareProjectService implements OnModuleInit {
             <p style="color: #64748b; font-size: 13px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">উত্তর দিতে sender-এর ইমেইলে reply করুন।</p>
           </div>
         `,
-      });
-    } catch (err) {
-      console.error('Failed to send contact inquiry email:', err);
+        });
+        emailSent = true;
+      } catch (err) {
+        console.error('Failed to send contact inquiry email:', err);
+      }
+    }
+
+    // Honest outcome: the inquiry counts as received when it is saved
+    // and visible to the admin, even if the notification email failed.
+    // Only when BOTH saving and emailing failed is this an error.
+    if (!saved && !emailSent) {
       throw new InternalServerErrorException(
         'Failed to send your message. Please try again later.',
       );
@@ -1768,8 +1820,137 @@ export class ShareProjectService implements OnModuleInit {
 
     return {
       success: true,
-      message: 'Your inquiry has been sent. Our team will contact you soon.',
+      saved,
+      emailSent,
+      inquiryUuid,
+      message: emailSent
+        ? 'Your inquiry has been sent. Our team will contact you soon.'
+        : 'Your inquiry has been received. Our team will contact you soon.',
     };
+  }
+
+  // ==================== ADMIN INQUIRIES ====================
+  // Stored submissions from the landing-page inquiry form
+  // (share_project_inquiries — raw-SQL table created in onModuleInit,
+  // same pattern as share_project_views / share_project_favorites).
+  // Denying only changes the status; the row is never deleted.
+
+  private mapInquiryRow(row: {
+    id: number;
+    uuid: string;
+    name: string;
+    phone: string;
+    email: string;
+    address: string | null;
+    message: string | null;
+    status: string;
+    submitted_at: Date | string;
+    decided_at: Date | string | null;
+    created_at: Date | string;
+    updated_at: Date | string;
+  }) {
+    return {
+      id: Number(row.id),
+      uuid: row.uuid,
+      name: row.name,
+      phone: row.phone,
+      email: row.email,
+      address: row.address || '',
+      message: row.message || '',
+      status: row.status,
+      submittedAt: row.submitted_at
+        ? new Date(row.submitted_at).toISOString()
+        : null,
+      decidedAt: row.decided_at ? new Date(row.decided_at).toISOString() : null,
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+      updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
+    };
+  }
+
+  async listAdminInquiries() {
+    const rows = await this.sequelize.query<{
+      id: number;
+      uuid: string;
+      name: string;
+      phone: string;
+      email: string;
+      address: string | null;
+      message: string | null;
+      status: string;
+      submitted_at: Date | string;
+      decided_at: Date | string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `SELECT id, uuid, name, phone, email, address, message, status,
+              submitted_at, decided_at, created_at, updated_at
+       FROM share_project_inquiries
+       ORDER BY submitted_at DESC
+       LIMIT 100`,
+      { type: QueryTypes.SELECT },
+    );
+    return {
+      data: rows.map((row) => this.mapInquiryRow(row)),
+      meta: { total: rows.length, page: 1, limit: 100, totalPages: 1 },
+    };
+  }
+
+  async decideAdminInquiry(uuid: string, status: string) {
+    const decision = String(status || '').trim().toLowerCase();
+    if (decision !== 'approved' && decision !== 'denied') {
+      throw new BadRequestException('status must be "approved" or "denied"');
+    }
+    const rows = await this.sequelize.query<{
+      id: number;
+      uuid: string;
+      name: string;
+      phone: string;
+      email: string;
+      address: string | null;
+      message: string | null;
+      status: string;
+      submitted_at: Date | string;
+      decided_at: Date | string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `SELECT id, uuid, name, phone, email, address, message, status,
+              submitted_at, decided_at, created_at, updated_at
+       FROM share_project_inquiries
+       WHERE uuid = :uuid`,
+      { replacements: { uuid }, type: QueryTypes.SELECT },
+    );
+    if (!rows[0]) {
+      throw new NotFoundException('Inquiry not found');
+    }
+    // Deny does NOT delete: it only sets status='denied' + decided_at.
+    await this.sequelize.query(
+      `UPDATE share_project_inquiries
+       SET status = :status, decided_at = NOW(), updated_at = NOW()
+       WHERE uuid = :uuid`,
+      { replacements: { uuid, status: decision } },
+    );
+    const fresh = await this.sequelize.query<{
+      id: number;
+      uuid: string;
+      name: string;
+      phone: string;
+      email: string;
+      address: string | null;
+      message: string | null;
+      status: string;
+      submitted_at: Date | string;
+      decided_at: Date | string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `SELECT id, uuid, name, phone, email, address, message, status,
+              submitted_at, decided_at, created_at, updated_at
+       FROM share_project_inquiries
+       WHERE uuid = :uuid`,
+      { replacements: { uuid }, type: QueryTypes.SELECT },
+    );
+    return this.mapInquiryRow(fresh[0]);
   }
 
   async reviewInvestment(uuid: string, reviewerId: number, approved: boolean, reason?: string) {

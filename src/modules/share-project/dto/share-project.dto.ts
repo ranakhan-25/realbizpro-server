@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsDateString, IsEmail, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
 function parseMultipartArray({ value }: { value: unknown }) {
@@ -168,4 +168,12 @@ export class ContactInquiryDto {
   @ApiProperty() @IsEmail() @IsNotEmpty() email: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() address?: string;
   @ApiProperty({ required: false }) @IsOptional() @IsString() message?: string;
+}
+
+export class InquiryDecisionDto {
+  @ApiProperty({ enum: ['approved', 'denied'] })
+  @IsString()
+  @IsNotEmpty()
+  @IsIn(['approved', 'denied'])
+  status: 'approved' | 'denied';
 }

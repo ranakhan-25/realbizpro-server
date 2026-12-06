@@ -43,6 +43,7 @@ import {
   RecordProjectViewDto,
   ToggleOwnerLeadPermitDto,
   ContactInquiryDto,
+  InquiryDecisionDto,
 } from './dto/share-project.dto';
 import { ShareProjectService } from './share-project.service';
 import { S3minioService } from '../engine/s3minio/s3minio.service';
@@ -677,6 +678,24 @@ export class ShareProjectController {
   @Post('public/contact')
   publicContactInquiry(@Body() dto: ContactInquiryDto) {
     return this.service.sendContactInquiry(dto);
+  }
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Get('admin/inquiries')
+  listAdminInquiries() {
+    return this.service.listAdminInquiries();
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @Patch('admin/inquiries/:uuid/decision')
+  decideAdminInquiry(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Body() dto: InquiryDecisionDto,
+  ) {
+    return this.service.decideAdminInquiry(uuid, dto.status);
   }
   @ApiBearerAuth()
   @UseGuards(
