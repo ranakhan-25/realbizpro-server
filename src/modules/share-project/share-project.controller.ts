@@ -49,6 +49,8 @@ import { ShareProjectService } from './share-project.service';
 import { S3minioService } from '../engine/s3minio/s3minio.service';
 
 const MAX_PROJECT_VIDEO_SIZE = 200 * 1024 * 1024;
+const MAX_SITE_MEDIA_IMAGE_SIZE = 10 * 1024 * 1024;
+const SITE_MEDIA_VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime'];
 const PROJECT_MULTIPART_LIMITS = {
   limits: {
     fileSize: MAX_PROJECT_VIDEO_SIZE,
@@ -1152,6 +1154,64 @@ export class ShareProjectController {
     res.setHeader('Content-Type', result.contentType || 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
     return res.end(result.buffer);
+  }
+
+  @Public()
+  @Get('public/site-settings/media')
+  async publicSiteSettingMedia(@Query('key') key: string, @Res() res: any) {
+    const rawKey = String(key || '');
+    if (!rawKey.startsWith('site-settings/') || rawKey.includes('..')) {
+      return res.status(404).send('Not found');
+    }
+    try {
+      const { presignedUrl } = await this.fileStorage.generatePresignedDownloadUrl(rawKey);
+      return res.redirect(presignedUrl);
+    } catch (error) {
+      const uploadsRoot = resolve(process.cwd(), 'uploads');
+      const localPath = resolve(uploadsRoot, rawKey);
+      if (!localPath.startsWith(`${uploadsRoot}${sep}`) || !existsSync(localPath)) {
+        throw error;
+      }
+      return res.sendFile(localPath);
+    }
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard, ShareUserRoleGuard)
+  @ShareUserRoles(ShareUserRole.SUPER_ADMIN)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', PROJECT_MULTIPART_LIMITS))
+  @Post('admin/site-settings/upload')
+  async uploadSiteSettingMedia(@Req() req: any, @UploadedFile() file?: Express.Multer.File) {
+    if (!file || file.size === 0) {
+      throw new BadRequestException('কোনো ফাইল দেওয়া হয়নি / No file was provided');
+    }
+    const isImage = file.mimetype.startsWith('image/');
+    const isVideo = SITE_MEDIA_VIDEO_TYPES.includes(file.mimetype);
+    if (isImage && file.size > MAX_SITE_MEDIA_IMAGE_SIZE) {
+      throw new BadRequestException('ছবির ফাইল ১০MB-এর বেশি হতে পারবে না / Image must be 10MB or less');
+    }
+    if (!isImage && !isVideo) {
+      throw new BadRequestException(
+        'শুধু ছবি (JPG/PNG/WebP) অথবা ভিডিও (mp4/webm/mov) আপলোড করা যাবে / Only images or mp4/webm/mov videos are allowed',
+      );
+    }
+    const storedFile = await this.fileStorage.uploadFile(
+      file,
+      { pathFolder: 'site-settings' },
+      req.user?.id,
+    );
+    if (!storedFile?.filePath) {
+      throw new BadRequestException('ফাইল সংরক্ষণ করা যায়নি / File storage did not return a file path');
+    }
+    const key = String(storedFile.filePath);
+    return {
+      url: `minio://${key}`,
+      publicUrl: `/realbizpro/api/v1/share-project/public/site-settings/media?key=${encodeURIComponent(key)}`,
+      fileName: storedFile.fileName,
+      mimeType: file.mimetype,
+      size: file.size,
+    };
   }
 
   @ApiBearerAuth()

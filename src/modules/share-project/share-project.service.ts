@@ -3523,6 +3523,19 @@ export class ShareProjectService implements OnModuleInit {
       return entry.value;
     };
 
+    // Uploaded site media is stored as minio://<key> (see
+    // POST admin/site-settings/upload). The landing page cannot play a
+    // minio:// URL, so expose it through the public media endpoint.
+    const resolveSiteMedia = (raw: string) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (s.startsWith('minio://')) {
+        const key = s.slice('minio://'.length);
+        return `/realbizpro/api/v1/share-project/public/site-settings/media?key=${encodeURIComponent(key)}`;
+      }
+      return s;
+    };
+
     const heroImageUrl = resolveImg(
       'hero_image_url',
       '/realbizpro/api/v1/share-project/public/site-settings/hero-image',
@@ -3692,10 +3705,10 @@ export class ShareProjectService implements OnModuleInit {
         '/realbizpro/api/v1/share-project/public/site-settings/projects-banner-image',
         '/image/images1.jpg',
       ),
-      introVideo: map.get('intro_video')?.value || '',
-      trustedDeveloperImage: map.get('trusted_developer_image')?.value || '',
-      investIntroImage: map.get('invest_intro_image')?.value || '',
-      inquiryImage: map.get('inquiry_image')?.value || '',
+      introVideo: resolveSiteMedia(map.get('intro_video')?.value || ''),
+      trustedDeveloperImage: resolveSiteMedia(map.get('trusted_developer_image')?.value || ''),
+      investIntroImage: resolveSiteMedia(map.get('invest_intro_image')?.value || ''),
+      inquiryImage: resolveSiteMedia(map.get('inquiry_image')?.value || ''),
       experienceStats,
       testimonials,
       updatedAt:
