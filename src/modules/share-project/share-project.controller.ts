@@ -1155,6 +1155,7 @@ export class ShareProjectController {
       pricingDisplayMode?: string;
       projectsBannerImageUrl?: string;
       introVideo?: string;
+      trustedDeveloperImage?: string;
     },
   ) {
     return this.service.updateAdminSiteSettings(body);
