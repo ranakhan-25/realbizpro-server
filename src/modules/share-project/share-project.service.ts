@@ -3315,7 +3315,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video', 'trusted_developer_image', 'experience_stats')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video', 'trusted_developer_image', 'experience_stats', 'testimonials')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3433,6 +3433,40 @@ export class ShareProjectService implements OnModuleInit {
       }
     }
 
+    let testimonials: Array<{
+      nameBn: string;
+      nameEn: string;
+      roleBn: string;
+      roleEn: string;
+      quoteBn: string;
+      quoteEn: string;
+      rating: number;
+      avatarGradient: string;
+    }> = [];
+    const testimonialsEntry = map.get('testimonials');
+    if (testimonialsEntry?.value) {
+      try {
+        const parsed = JSON.parse(testimonialsEntry.value);
+        if (Array.isArray(parsed)) {
+          testimonials = parsed.slice(0, 6).map((item: any) => ({
+            nameBn: typeof item?.nameBn === 'string' ? item.nameBn : '',
+            nameEn: typeof item?.nameEn === 'string' ? item.nameEn : '',
+            roleBn: typeof item?.roleBn === 'string' ? item.roleBn : '',
+            roleEn: typeof item?.roleEn === 'string' ? item.roleEn : '',
+            quoteBn: typeof item?.quoteBn === 'string' ? item.quoteBn : '',
+            quoteEn: typeof item?.quoteEn === 'string' ? item.quoteEn : '',
+            rating:
+              typeof item?.rating === 'number' && Number.isFinite(item.rating)
+                ? Math.min(5, Math.max(1, Math.round(item.rating)))
+                : 5,
+            avatarGradient: typeof item?.avatarGradient === 'string' ? item.avatarGradient : '',
+          }));
+        }
+      } catch {
+        testimonials = [];
+      }
+    }
+
     let landingSectionColors: Record<string, string> = {};
     const sectionColorsEntry = map.get('landing_section_colors');
     if (sectionColorsEntry?.value) {
@@ -3475,8 +3509,10 @@ export class ShareProjectService implements OnModuleInit {
       introVideo: map.get('intro_video')?.value || '',
       trustedDeveloperImage: map.get('trusted_developer_image')?.value || '',
       experienceStats,
+      testimonials,
       updatedAt:
         galleryEntry?.updatedAt ||
+        testimonialsEntry?.updatedAt ||
         map.get('projects_banner_image_url')?.updatedAt ||
         map.get('pricing_display_mode')?.updatedAt ||
         sectionColorsEntry?.updatedAt ||
@@ -3587,6 +3623,16 @@ export class ShareProjectService implements OnModuleInit {
     introVideo?: string;
     trustedDeveloperImage?: string;
     experienceStats?: Array<{ valueBn?: string; valueEn?: string; labelBn?: string; labelEn?: string }>;
+    testimonials?: Array<{
+      nameBn?: string;
+      nameEn?: string;
+      roleBn?: string;
+      roleEn?: string;
+      quoteBn?: string;
+      quoteEn?: string;
+      rating?: number;
+      avatarGradient?: string;
+    }>;
   }) {
     if (dto.pricingDisplayMode !== undefined) {
       const mode = ['both', 'landing', 'pricing', 'none'].includes(String(dto.pricingDisplayMode))
@@ -3750,6 +3796,35 @@ export class ShareProjectService implements OnModuleInit {
            VALUES ('experience_stats', :val, NOW())
            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
           { replacements: { val: JSON.stringify(cleanedStats) } },
+        );
+      }
+    }
+
+    if (Array.isArray(dto.testimonials)) {
+      const cleanedTestimonials = dto.testimonials
+        .slice(0, 6)
+        .map((item: any) => ({
+          nameBn: String(item?.nameBn || '').trim(),
+          nameEn: String(item?.nameEn || '').trim(),
+          roleBn: String(item?.roleBn || '').trim(),
+          roleEn: String(item?.roleEn || '').trim(),
+          quoteBn: String(item?.quoteBn || '').trim(),
+          quoteEn: String(item?.quoteEn || '').trim(),
+          rating:
+            typeof item?.rating === 'number' && Number.isFinite(item.rating)
+              ? Math.min(5, Math.max(1, Math.round(item.rating)))
+              : 5,
+          avatarGradient: String(item?.avatarGradient || '').trim(),
+        }))
+        .filter((s) => s.nameBn || s.nameEn || s.roleBn || s.roleEn || s.quoteBn || s.quoteEn);
+      if (cleanedTestimonials.length === 0) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'testimonials'`);
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES ('testimonials', :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { val: JSON.stringify(cleanedTestimonials) } },
         );
       }
     }
