@@ -3312,7 +3312,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3451,6 +3451,7 @@ export class ShareProjectService implements OnModuleInit {
         '/realbizpro/api/v1/share-project/public/site-settings/projects-banner-image',
         '/image/images1.jpg',
       ),
+      introVideo: map.get('intro_video')?.value || '',
       updatedAt:
         galleryEntry?.updatedAt ||
         map.get('projects_banner_image_url')?.updatedAt ||
@@ -3560,6 +3561,7 @@ export class ShareProjectService implements OnModuleInit {
     landingSectionColors?: Record<string, string>;
     pricingDisplayMode?: string;
     projectsBannerImageUrl?: string;
+    introVideo?: string;
   }) {
     if (dto.pricingDisplayMode !== undefined) {
       const mode = ['both', 'landing', 'pricing', 'none'].includes(String(dto.pricingDisplayMode))
@@ -3713,6 +3715,7 @@ export class ShareProjectService implements OnModuleInit {
       ['contact_address', dto.contactAddress],
       ['contact_address_en', dto.contactAddressEn],
       ['projects_banner_image_url', dto.projectsBannerImageUrl],
+      ['intro_video', dto.introVideo],
     ];
     for (const [key, raw] of entries) {
       if (raw === undefined) continue;
