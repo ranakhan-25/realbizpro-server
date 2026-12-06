@@ -204,6 +204,9 @@ export class ShareProjectService implements OnModuleInit {
       landingSectionColors: Record<string, string>;
       pricingDisplayMode: string;
       projectsBannerImageUrl: string;
+      introVideo?: string;
+      trustedDeveloperImage?: string;
+      experienceStats?: Array<{ valueBn: string; valueEn: string; labelBn: string; labelEn: string }>;
       updatedAt?: string;
     };
     expiry: number;
@@ -3312,7 +3315,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video', 'trusted_developer_image')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video', 'trusted_developer_image', 'experience_stats')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3412,6 +3415,24 @@ export class ShareProjectService implements OnModuleInit {
       }
     }
 
+    let experienceStats: Array<{ valueBn: string; valueEn: string; labelBn: string; labelEn: string }> = [];
+    const experienceEntry = map.get('experience_stats');
+    if (experienceEntry?.value) {
+      try {
+        const parsed = JSON.parse(experienceEntry.value);
+        if (Array.isArray(parsed)) {
+          experienceStats = parsed.slice(0, 4).map((item: any) => ({
+            valueBn: typeof item?.valueBn === 'string' ? item.valueBn : '',
+            valueEn: typeof item?.valueEn === 'string' ? item.valueEn : '',
+            labelBn: typeof item?.labelBn === 'string' ? item.labelBn : '',
+            labelEn: typeof item?.labelEn === 'string' ? item.labelEn : '',
+          }));
+        }
+      } catch {
+        experienceStats = [];
+      }
+    }
+
     let landingSectionColors: Record<string, string> = {};
     const sectionColorsEntry = map.get('landing_section_colors');
     if (sectionColorsEntry?.value) {
@@ -3453,6 +3474,7 @@ export class ShareProjectService implements OnModuleInit {
       ),
       introVideo: map.get('intro_video')?.value || '',
       trustedDeveloperImage: map.get('trusted_developer_image')?.value || '',
+      experienceStats,
       updatedAt:
         galleryEntry?.updatedAt ||
         map.get('projects_banner_image_url')?.updatedAt ||
@@ -3564,6 +3586,7 @@ export class ShareProjectService implements OnModuleInit {
     projectsBannerImageUrl?: string;
     introVideo?: string;
     trustedDeveloperImage?: string;
+    experienceStats?: Array<{ valueBn?: string; valueEn?: string; labelBn?: string; labelEn?: string }>;
   }) {
     if (dto.pricingDisplayMode !== undefined) {
       const mode = ['both', 'landing', 'pricing', 'none'].includes(String(dto.pricingDisplayMode))
@@ -3705,6 +3728,28 @@ export class ShareProjectService implements OnModuleInit {
            VALUES ('hero_slider_images', :val, NOW())
            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
           { replacements: { val: JSON.stringify(resolvedSlides) } },
+        );
+      }
+    }
+
+    if (Array.isArray(dto.experienceStats)) {
+      const cleanedStats = dto.experienceStats
+        .slice(0, 4)
+        .map((item: any) => ({
+          valueBn: String(item?.valueBn || '').trim(),
+          valueEn: String(item?.valueEn || '').trim(),
+          labelBn: String(item?.labelBn || '').trim(),
+          labelEn: String(item?.labelEn || '').trim(),
+        }))
+        .filter((s) => s.valueBn || s.valueEn || s.labelBn || s.labelEn);
+      if (cleanedStats.length === 0) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'experience_stats'`);
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES ('experience_stats', :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { val: JSON.stringify(cleanedStats) } },
         );
       }
     }
