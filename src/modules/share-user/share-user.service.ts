@@ -47,9 +47,14 @@ export class ShareUserService {
 
   private async tokens(user: ShareUser) {
     const payload = { sub: user.id, uuid: user.uuid, email: user.email, role: user.role, authType: 'share-user' };
-    const accessToken = await this.jwtService.signAsync(payload, { secret: this.secret, expiresIn: '1h' });
     const refreshToken = randomBytes(48).toString('hex');
-    await user.update({ refreshTokenHash: this.hashToken(refreshToken), lastLoginAt: new Date() });
+    const [accessToken] = await Promise.all([
+      this.jwtService.signAsync(payload, { secret: this.secret, expiresIn: '1h' }),
+      this.userModel.update(
+        { refreshTokenHash: this.hashToken(refreshToken), lastLoginAt: new Date() },
+        { where: { id: user.id } },
+      ),
+    ]);
     return { accessToken, tokenType: 'Bearer', refreshToken, expiresIn: 3600, user: this.safeUser(user) };
   }
 
@@ -153,9 +158,20 @@ export class ShareUserService {
         'status',
         'emailVerified',
         'allowLeadView',
-        'orgLogoUrl',
-        'orgCoverUrl',
+        [
+          Sequelize.literal(
+            `CASE WHEN org_logo_url LIKE 'data:image%' THEN 'data:image' ELSE org_logo_url END`,
+          ),
+          'orgLogoUrl',
+        ],
+        [
+          Sequelize.literal(
+            `CASE WHEN org_cover_url LIKE 'data:image%' THEN 'data:image' ELSE org_cover_url END`,
+          ),
+          'orgCoverUrl',
+        ],
         'createdAt',
+        'updatedAt',
       ],
     });
     const ordered = requestedType

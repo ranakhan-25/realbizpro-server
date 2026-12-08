@@ -101,44 +101,59 @@ export class AuthService {
       );
     }
 
-    // Check organization lock & subscription status (unless super admin)
-    if (user.orgId && !user.isSuperUser) {
-      const org = await this.orgModel.findByPk(
-        user.orgId,
-      );
-      if (org) {
-        if (org.isLocked) {
-          throw new UnauthorizedException(
-            org.lockReason ||
-              'Organization account is currently locked. Please contact your administrator.',
-          );
-        }
-        if (
-          org.subscriptionEndDate &&
-          new Date() >
-            new Date(org.subscriptionEndDate)
-        ) {
-          throw new UnauthorizedException(
-            'Organization subscription has expired. Please renew your subscription to access.',
-          );
-        }
+    // Fetch organization status (if needed) and user roles in parallel
+    const [org, userWithRoles] = await Promise.all([
+      user.orgId && !user.isSuperUser
+        ? this.orgModel.findByPk(user.orgId, {
+            attributes: ['id', 'isLocked', 'lockReason', 'subscriptionEndDate'],
+          })
+        : Promise.resolve(null),
+      this.userModel.findByPk(user.id, {
+        attributes: ['id'],
+        include: [
+          {
+            association: 'roles',
+            attributes: ['id', 'name', 'slug'],
+          },
+        ],
+      }),
+    ]);
+
+    if (org) {
+      if (org.isLocked) {
+        throw new UnauthorizedException(
+          org.lockReason ||
+            'Organization account is currently locked. Please contact your administrator.',
+        );
+      }
+      if (
+        org.subscriptionEndDate &&
+        new Date() > new Date(org.subscriptionEndDate)
+      ) {
+        throw new UnauthorizedException(
+          'Organization subscription has expired. Please renew your subscription to access.',
+        );
       }
     }
 
-    // Generate tokens
+    // Generate tokens (reuse pre-fetched roles)
     const tokens = await this.generateTokens(
       user,
       metadata,
+      userWithRoles?.roles,
     );
 
     // Update last login and refresh token in DB
-    await user.update({
-      lastLoginAt: new Date(),
-      refreshToken: tokens.refreshToken,
-      refreshTokenExpiresAt: new Date(
-        Date.now() + 7 * 24 * 60 * 60 * 1000,
-      ), // 7 days
-    });
+    await this.userModel.update(
+      {
+        lastLoginAt: new Date(),
+        refreshToken: tokens.refreshToken,
+        refreshTokenExpiresAt: new Date(
+          Date.now() + 7 * 24 * 60 * 60 * 1000,
+        ), // 7 days
+      },
+      { where: { id: user.id } },
+    );
 
     return tokens;
   }
@@ -615,22 +630,26 @@ export class AuthService {
       ipAddress?: string;
       userAgent?: string;
     },
+    preloadedRoles?: Array<{ slug: string }>,
   ): Promise<AuthResponseDto> {
     const jti = randomBytes(16).toString('hex');
 
-    // Fetch user roles
-    const userWithRoles =
-      await this.userModel.findByPk(user.id, {
-        include: [
-          {
-            association: 'roles',
-            attributes: ['id', 'name', 'slug'],
-          },
-        ],
-      });
-    const roleSlugs = (
-      userWithRoles?.roles || []
-    ).map((r) => r.slug);
+    // Fetch user roles only if not already preloaded
+    let rolesList = preloadedRoles;
+    if (!rolesList) {
+      const userWithRoles =
+        await this.userModel.findByPk(user.id, {
+          attributes: ['id'],
+          include: [
+            {
+              association: 'roles',
+              attributes: ['id', 'name', 'slug'],
+            },
+          ],
+        });
+      rolesList = userWithRoles?.roles || [];
+    }
+    const roleSlugs = rolesList.map((r) => r.slug);
     const primaryRole = user.isSuperUser
       ? 'super-admin'
       : user.isOrgAdmin
@@ -660,15 +679,6 @@ export class AuthService {
     const refreshToken =
       randomBytes(32).toString('hex');
 
-    await this.cacheService.set(
-      this.getRefreshTokenKey(user.id),
-      refreshToken,
-      {
-        ttl: 7 * 24 * 60 * 60,
-        prefix: 'auth',
-      },
-    );
-
     type JwtPayload = {
       iat?: number;
       exp?: number;
@@ -683,15 +693,25 @@ export class AuthService {
       ? new Date(decoded.exp * 1000)
       : new Date(Date.now() + 3600 * 1000);
 
-    // Store in DB
-    await this.userTokenModel.create({
-      userId: user.id,
-      token: accessToken,
-      jti,
-      ipAddress: metadata?.ipAddress,
-      userAgent: metadata?.userAgent,
-      expiresAt,
-    });
+    // Persist refresh token cache and DB token record in parallel
+    await Promise.all([
+      this.cacheService.set(
+        this.getRefreshTokenKey(user.id),
+        refreshToken,
+        {
+          ttl: 7 * 24 * 60 * 60,
+          prefix: 'auth',
+        },
+      ),
+      this.userTokenModel.create({
+        userId: user.id,
+        token: accessToken,
+        jti,
+        ipAddress: metadata?.ipAddress,
+        userAgent: metadata?.userAgent,
+        expiresAt,
+      }),
+    ]);
 
     return {
       accessToken,

@@ -675,21 +675,22 @@ export class ShareProjectService implements OnModuleInit {
     const extraProjectUuids = [
       ...new Set(allInvestments.map((i) => i.projectId).filter((id) => id && !projectByUuid.has(id))),
     ];
-    if (extraProjectUuids.length) {
-      const extraProjects = await this.projectModel.findAll({
-        where: { uuid: { [Op.in]: extraProjectUuids } },
-        attributes: ['uuid', 'name', 'status', 'totalInvestmentAmount', 'totalShares', 'bookedShares', 'pricePerShare', 'startDate', 'endDate', 'createdAt'],
-      });
-      for (const ep of extraProjects) projectByUuid.set(ep.uuid, ep);
-    }
-
     const investorIds = [...new Set(allInvestments.map((i) => Number(i.investorId)).filter(Boolean))];
-    const investors = investorIds.length
-      ? await this.shareUserModel.findAll({
-          where: { id: { [Op.in]: investorIds } },
-          attributes: ['id', 'name', 'email'],
-        })
-      : [];
+    const [extraProjects, investors] = await Promise.all([
+      extraProjectUuids.length
+        ? this.projectModel.findAll({
+            where: { uuid: { [Op.in]: extraProjectUuids } },
+            attributes: ['uuid', 'name', 'status', 'totalInvestmentAmount', 'totalShares', 'bookedShares', 'pricePerShare', 'startDate', 'endDate', 'createdAt'],
+          })
+        : Promise.resolve([]),
+      investorIds.length
+        ? this.shareUserModel.findAll({
+            where: { id: { [Op.in]: investorIds } },
+            attributes: ['id', 'name', 'email'],
+          })
+        : Promise.resolve([]),
+    ]);
+    for (const ep of extraProjects) projectByUuid.set(ep.uuid, ep);
     const investorById = new Map<number, ShareUser>(investors.map((u) => [Number(u.id), u]));
 
     const hasOwnedProjects = projects.length > 0;
@@ -3341,7 +3342,7 @@ export class ShareProjectService implements OnModuleInit {
         order: [['publishedAt', 'DESC'], ['createdAt', 'DESC']],
       }),
       this.sequelize.query(
-        `SELECT COUNT(*)::int AS cnt FROM share_org_follows WHERE organization_owner_id = :ownerId`,
+        `SELECT COUNT(*)::int AS cnt, COUNT(*) FILTER (WHERE bell_enabled = true)::int AS "bellCount" FROM share_org_follows WHERE organization_owner_id = :ownerId`,
         { replacements: { ownerId }, type: 'SELECT' as any },
       ) as Promise<any[]>,
       viewerUserId
@@ -3386,6 +3387,7 @@ export class ShareProjectService implements OnModuleInit {
       logoUrl,
       coverUrl,
       followerCount: Number(followerCountRow?.cnt || 0),
+      bellCount: Number(followerCountRow?.bellCount || 0),
       isFollowing: false,
       bellEnabled: false,
       publishedCount: projects.length,
@@ -3403,6 +3405,44 @@ export class ShareProjectService implements OnModuleInit {
       ...basePayload,
       isFollowing,
       bellEnabled,
+    };
+  }
+
+  async getOwnerOrganizationFollowers(ownerId: number) {
+    const rows = (await this.sequelize.query(
+      `SELECT
+         f.follower_user_id AS id,
+         u.uuid,
+         u.name,
+         u.email,
+         u.phone,
+         u.user_type AS "userType",
+         f.bell_enabled AS "bellEnabled",
+         f.created_at AS "followedAt"
+       FROM share_org_follows f
+       LEFT JOIN share_users u ON u.id = f.follower_user_id
+       WHERE f.organization_owner_id = :ownerId
+       ORDER BY f.created_at DESC
+       LIMIT 200`,
+      { replacements: { ownerId }, type: 'SELECT' as any },
+    )) as any[];
+
+    const followers = (rows || []).map((r) => ({
+      id: Number(r.id || 0),
+      uuid: r.uuid ? String(r.uuid) : '',
+      name: String(r.name || 'User'),
+      email: String(r.email || ''),
+      phone: String(r.phone || ''),
+      userType: String(r.userType || 'buyer'),
+      bellEnabled: Boolean(r.bellEnabled),
+      followedAt: r.followedAt ? String(r.followedAt) : '',
+    }));
+
+    const bellCount = followers.filter((f) => f.bellEnabled).length;
+    return {
+      followerCount: followers.length,
+      bellCount,
+      followers,
     };
   }
 
@@ -3430,12 +3470,18 @@ export class ShareProjectService implements OnModuleInit {
       bellEnabled = true;
     }
 
+    this.orgChannelCache.delete(ownerId);
     const [cntRow] = (await this.sequelize.query(
-      `SELECT COUNT(*)::int AS cnt FROM share_org_follows WHERE organization_owner_id = :ownerId`,
+      `SELECT COUNT(*)::int AS cnt, COUNT(*) FILTER (WHERE bell_enabled = true)::int AS "bellCount" FROM share_org_follows WHERE organization_owner_id = :ownerId`,
       { replacements: { ownerId }, type: 'SELECT' as any },
     )) as any[];
 
-    return { isFollowing, bellEnabled, followerCount: Number(cntRow?.cnt || 0) };
+    return {
+      isFollowing,
+      bellEnabled,
+      followerCount: Number(cntRow?.cnt || 0),
+      bellCount: Number(cntRow?.bellCount || 0),
+    };
   }
 
   async toggleOrganizationBell(followerUserId: number, ownerId: number, bellEnabled: boolean) {
@@ -3455,7 +3501,58 @@ export class ShareProjectService implements OnModuleInit {
         { replacements: { ownerId, followerUserId, bellEnabled: Boolean(bellEnabled) } },
       );
     }
-    return { isFollowing: true, bellEnabled: Boolean(bellEnabled) };
+    this.orgChannelCache.delete(ownerId);
+    const [cntRow] = (await this.sequelize.query(
+      `SELECT COUNT(*)::int AS cnt, COUNT(*) FILTER (WHERE bell_enabled = true)::int AS "bellCount" FROM share_org_follows WHERE organization_owner_id = :ownerId`,
+      { replacements: { ownerId }, type: 'SELECT' as any },
+    )) as any[];
+    return {
+      isFollowing: true,
+      bellEnabled: Boolean(bellEnabled),
+      followerCount: Number(cntRow?.cnt || 0),
+      bellCount: Number(cntRow?.bellCount || 0),
+    };
+  }
+
+  async getOwnerFollowers(ownerId: number) {
+    const rows = (await this.sequelize.query(
+      `SELECT
+         u.id,
+         u.uuid,
+         u.name,
+         u.email,
+         u.phone,
+         u.user_type AS "userType",
+         CASE
+           WHEN u.org_logo_url LIKE 'data:image%' THEN CONCAT('/realbizpro/api/v1/share-project/public/organizations/', u.id, '/logo')
+           ELSE COALESCE(NULLIF(u.org_logo_url, ''), '/image/logo.jpeg')
+         END AS "avatarUrl",
+         f.bell_enabled AS "bellEnabled",
+         f.created_at AS "followedAt"
+       FROM share_org_follows f
+       INNER JOIN share_users u ON u.id = f.follower_user_id
+       WHERE f.organization_owner_id = :ownerId
+       ORDER BY f.created_at DESC`,
+      { replacements: { ownerId }, type: 'SELECT' as any },
+    )) as any[];
+
+    const followers = (rows || []).map((r) => ({
+      id: Number(r.id),
+      uuid: String(r.uuid || ''),
+      name: String(r.name || 'User'),
+      email: String(r.email || ''),
+      phone: String(r.phone || ''),
+      userType: String(r.userType || 'buyer'),
+      avatarUrl: String(r.avatarUrl || '/image/logo.jpeg'),
+      bellEnabled: Boolean(r.bellEnabled),
+      followedAt: r.followedAt ? String(r.followedAt) : null,
+    }));
+
+    return {
+      followerCount: followers.length,
+      bellCount: followers.filter((f) => f.bellEnabled).length,
+      followers,
+    };
   }
 
   private async notifyOrgFollowersOnPublish(project: any) {
@@ -3501,7 +3598,7 @@ export class ShareProjectService implements OnModuleInit {
     const rows = (await this.sequelize.query(
       `SELECT key, value, EXTRACT(EPOCH FROM updated_at)::bigint AS ver, updated_at AS "updatedAt"
        FROM share_site_settings
-       WHERE key IN ('hero_image_url', 'hero_slider_images', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video', 'trusted_developer_image', 'experience_stats', 'testimonials', 'invest_intro_image', 'inquiry_image')`,
+       WHERE key IN ('hero_image_url', 'hero_slider_images', 'landing_hero_images', 'landing_hero_text', 'gallery_images', 'partner_logos', 'site_logo_url', 'contact_phone', 'contact_email', 'contact_address', 'contact_address_en', 'landing_section_colors', 'pricing_display_mode', 'projects_banner_image_url', 'intro_video', 'trusted_developer_image', 'experience_stats', 'testimonials', 'invest_intro_image', 'inquiry_image')`,
       { type: 'SELECT' as any },
     )) as any[];
 
@@ -3688,9 +3785,61 @@ export class ShareProjectService implements OnModuleInit {
       ? rawDisplayMode
       : 'both';
 
+    let landingHeroImages: string[] = [];
+    const landingHeroEntry = map.get('landing_hero_images');
+    if (landingHeroEntry?.value) {
+      try {
+        const parsed = JSON.parse(landingHeroEntry.value);
+        if (Array.isArray(parsed)) {
+          landingHeroImages = parsed
+            .slice(0, 5)
+            .map((item, idx) => {
+              const s = String(item || '').trim();
+              if (!s) return '';
+              if (s.startsWith('data:image')) {
+                return `/realbizpro/api/v1/share-project/public/site-settings/landing-hero-slide/${idx}?v=${landingHeroEntry.ver}`;
+              }
+              return s;
+            })
+            .filter(Boolean);
+        }
+      } catch {
+        landingHeroImages = [];
+      }
+    }
+
+    let landingHeroText: {
+      titleLine1Bn: string;
+      titleLine1En: string;
+      highlightBn: string;
+      highlightEn: string;
+      titleLine2Bn: string;
+      titleLine2En: string;
+    } | null = null;
+    const landingHeroTextEntry = map.get('landing_hero_text');
+    if (landingHeroTextEntry?.value) {
+      try {
+        const parsed = JSON.parse(landingHeroTextEntry.value);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          landingHeroText = {
+            titleLine1Bn: typeof parsed.titleLine1Bn === 'string' ? parsed.titleLine1Bn : '',
+            titleLine1En: typeof parsed.titleLine1En === 'string' ? parsed.titleLine1En : '',
+            highlightBn: typeof parsed.highlightBn === 'string' ? parsed.highlightBn : '',
+            highlightEn: typeof parsed.highlightEn === 'string' ? parsed.highlightEn : '',
+            titleLine2Bn: typeof parsed.titleLine2Bn === 'string' ? parsed.titleLine2Bn : '',
+            titleLine2En: typeof parsed.titleLine2En === 'string' ? parsed.titleLine2En : '',
+          };
+        }
+      } catch {
+        landingHeroText = null;
+      }
+    }
+
     const data = {
       heroImageUrl: heroSliderImages[0] || heroImageUrl,
       heroSliderImages,
+      landingHeroImages,
+      landingHeroText,
       galleryImages,
       partnerLogos,
       siteLogoUrl: resolveImg('site_logo_url', '/realbizpro/api/v1/share-project/public/site-settings/logo', '/image/logo.jpeg'),
@@ -3726,10 +3875,10 @@ export class ShareProjectService implements OnModuleInit {
     return data;
   }
 
-  async getHeroSlideImageBuffer(index: number) {
+  async getHeroSlideImageBuffer(index: number, settingKey = 'hero_slider_images') {
     const [row] = (await this.sequelize.query(
-      `SELECT value FROM share_site_settings WHERE key = 'hero_slider_images' LIMIT 1`,
-      { type: 'SELECT' as any },
+      `SELECT value FROM share_site_settings WHERE key = :settingKey LIMIT 1`,
+      { replacements: { settingKey }, type: 'SELECT' as any },
     )) as any[];
     if (!row?.value) return { buffer: null, contentType: null, redirectUrl: '/image/images1.jpg' };
     try {
@@ -3811,6 +3960,15 @@ export class ShareProjectService implements OnModuleInit {
   async updateAdminSiteSettings(dto: {
     heroImageUrl?: string;
     heroSliderImages?: string[];
+    landingHeroImages?: string[];
+    landingHeroText?: {
+      titleLine1Bn?: string;
+      titleLine1En?: string;
+      highlightBn?: string;
+      highlightEn?: string;
+      titleLine2Bn?: string;
+      titleLine2En?: string;
+    };
     galleryImages?: string[];
     partnerLogos?: string[];
     siteLogoUrl?: string;
@@ -4028,6 +4186,65 @@ export class ShareProjectService implements OnModuleInit {
            VALUES ('testimonials', :val, NOW())
            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
           { replacements: { val: JSON.stringify(cleanedTestimonials) } },
+        );
+      }
+    }
+
+    if (Array.isArray(dto.landingHeroImages)) {
+      let existingSlides: string[] = [];
+      const [existingRow] = (await this.sequelize.query(
+        `SELECT value FROM share_site_settings WHERE key = 'landing_hero_images' LIMIT 1`,
+        { type: 'SELECT' as any },
+      )) as any[];
+      if (existingRow?.value) {
+        try {
+          const p = JSON.parse(String(existingRow.value));
+          if (Array.isArray(p)) existingSlides = p.map((x) => String(x || ''));
+        } catch {}
+      }
+
+      const resolvedSlides = dto.landingHeroImages
+        .slice(0, 5)
+        .map((item) => {
+          const s = String(item || '').trim();
+          const m = s.match(/\/landing-hero-slide\/(\d+)/);
+          if (m && existingSlides[Number(m[1])]) {
+            return existingSlides[Number(m[1])];
+          }
+          return s;
+        })
+        .filter(Boolean);
+
+      if (resolvedSlides.length === 0) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'landing_hero_images'`);
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES ('landing_hero_images', :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { val: JSON.stringify(resolvedSlides) } },
+        );
+      }
+    }
+
+    if (dto.landingHeroText && typeof dto.landingHeroText === 'object' && !Array.isArray(dto.landingHeroText)) {
+      const sanitizedText = {
+        titleLine1Bn: String(dto.landingHeroText.titleLine1Bn || '').trim(),
+        titleLine1En: String(dto.landingHeroText.titleLine1En || '').trim(),
+        highlightBn: String(dto.landingHeroText.highlightBn || '').trim(),
+        highlightEn: String(dto.landingHeroText.highlightEn || '').trim(),
+        titleLine2Bn: String(dto.landingHeroText.titleLine2Bn || '').trim(),
+        titleLine2En: String(dto.landingHeroText.titleLine2En || '').trim(),
+      };
+      const hasAny = Object.values(sanitizedText).some(Boolean);
+      if (!hasAny) {
+        await this.sequelize.query(`DELETE FROM share_site_settings WHERE key = 'landing_hero_text'`);
+      } else {
+        await this.sequelize.query(
+          `INSERT INTO share_site_settings (key, value, updated_at)
+           VALUES ('landing_hero_text', :val, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          { replacements: { val: JSON.stringify(sanitizedText) } },
         );
       }
     }

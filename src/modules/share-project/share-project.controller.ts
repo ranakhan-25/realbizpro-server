@@ -1047,6 +1047,20 @@ export class ShareProjectController {
 
   @ApiBearerAuth()
   @UseGuards(ShareUserAuthGuard)
+  @Get('user/organizations/followers')
+  getOwnerOrganizationFollowers(@Req() req: any) {
+    return this.service.getOwnerOrganizationFollowers(Number(req.user.id));
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
+  @Get('owner/followers')
+  getOwnerFollowers(@Req() req: any) {
+    return this.service.getOwnerFollowers(req.user.id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(ShareUserAuthGuard)
   @Post('user/organizations/:ownerId/follow')
   toggleOrganizationFollow(@Req() req: any, @Param('ownerId') ownerId: string) {
     return this.service.toggleOrganizationFollow(req.user.id, Number(ownerId));
@@ -1098,6 +1112,17 @@ export class ShareProjectController {
     if (!result.buffer) return res.status(404).send('Not found');
     res.setHeader('Content-Type', result.contentType || 'image/jpeg');
     res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    return res.end(result.buffer);
+  }
+
+  @Public()
+  @Get('public/site-settings/landing-hero-slide/:index')
+  async publicLandingHeroSlide(@Param('index') index: string, @Res() res: any) {
+    const result = await this.service.getHeroSlideImageBuffer(Number(index) || 0, 'landing_hero_images');
+    if (result.redirectUrl) return res.redirect(result.redirectUrl);
+    if (!result.buffer) return res.status(404).send('Not found');
+    res.setHeader('Content-Type', result.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
     return res.end(result.buffer);
   }
 
@@ -1223,6 +1248,15 @@ export class ShareProjectController {
     body: {
       heroImageUrl?: string;
       heroSliderImages?: string[];
+      landingHeroImages?: string[];
+      landingHeroText?: {
+        titleLine1Bn?: string;
+        titleLine1En?: string;
+        highlightBn?: string;
+        highlightEn?: string;
+        titleLine2Bn?: string;
+        titleLine2En?: string;
+      };
       galleryImages?: string[];
       partnerLogos?: string[];
       siteLogoUrl?: string;
